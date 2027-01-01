@@ -10,8 +10,11 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// All localisable UI strings for the editor and shell chrome.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct I18nStrings {
+    /// Active BCP-47 language identifier populated by `I18nManager` and built-in constructors.
+    #[serde(skip)]
+    pub language_id: String,
     // Window chrome, unsaved-changes, drop-replace, info, and update dialogs.
     pub dirty_title_marker: String,
     pub unsaved_changes_title: String,
@@ -487,11 +490,11 @@ pub struct I18nStrings {
     pub shell: ShellStrings,
 }
 
-mod parts;
+mod core;
 
+pub use core::catalog::I18nManager;
+pub use core::shell::ShellStrings;
 pub use gmark_i18n::{
     LanguageCatalogEntry, LanguageDirectoryLoadReport, LanguageLoadDiagnostic, LanguagePackSummary,
-    language_id_for_locale_preferences,
+    is_chinese_language_id, language_id_for_locale_preferences,
 };
-pub use parts::catalog::I18nManager;
-pub use parts::shell::ShellStrings;

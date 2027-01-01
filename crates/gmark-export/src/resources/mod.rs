@@ -324,7 +324,7 @@ pub fn count_local_export_resources(
 
 /// 独立媒体行改写结果：区分 GMark 受控 HTML 块（跳过二次 HTML 清洗）与标准 Markdown 链接。
 pub(crate) enum StandaloneMediaRewrite {
-    Html(String),
+    Html { prefix: String, html: String },
     Markdown(String),
 }
 
@@ -359,10 +359,10 @@ pub(crate) fn rewrite_standalone_media_line(
                 }
                 ResourceLocation::Url(url) => (Some(url.to_string()), locale.status_online()),
             };
-            Some(StandaloneMediaRewrite::Html(format!(
-                "{prefix}{}",
-                render_resource_card_html(&link, href.as_deref(), status)
-            )))
+            Some(StandaloneMediaRewrite::Html {
+                prefix: prefix.to_owned(),
+                html: render_resource_card_html(&link, href.as_deref(), status),
+            })
         }
         (StandardMediaKind::Video | StandardMediaKind::Audio, ExportMediaMode::Inline) => {
             let rendered = if link.is_unsafe_url() || !is_safe_export_url(&link.destination, false)
@@ -371,19 +371,26 @@ pub(crate) fn rewrite_standalone_media_line(
             } else {
                 render_inline_media_html(&link, &link.destination, locale)
             };
-            Some(StandaloneMediaRewrite::Html(format!("{prefix}{rendered}")))
+            Some(StandaloneMediaRewrite::Html {
+                prefix: prefix.to_owned(),
+                html: rendered,
+            })
         }
         (_, ExportMediaMode::Link) => {
             if link.is_unsafe_url() || !is_safe_export_url(&link.destination, true) {
-                Some(StandaloneMediaRewrite::Html(format!(
-                    "{prefix}{}",
-                    render_resource_card_html(&link, None, locale.status_unsupported_protocol())
-                )))
+                Some(StandaloneMediaRewrite::Html {
+                    prefix: prefix.to_owned(),
+                    html: render_resource_card_html(
+                        &link,
+                        None,
+                        locale.status_unsupported_protocol(),
+                    ),
+                })
             } else if link.is_image_syntax {
-                Some(StandaloneMediaRewrite::Html(format!(
-                    "{prefix}{}",
-                    render_standard_link_html(&link, &link.destination, locale)
-                )))
+                Some(StandaloneMediaRewrite::Html {
+                    prefix: prefix.to_owned(),
+                    html: render_standard_link_html(&link, &link.destination, locale),
+                })
             } else if link.is_legacy_resource_marker {
                 Some(StandaloneMediaRewrite::Markdown(format!(
                     "{prefix}{}",

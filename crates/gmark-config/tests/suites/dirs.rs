@@ -36,10 +36,6 @@ fn ui_check_root_maps_each_artifact_to_its_own_root_without_creating() -> Result
         root.join("state/workspace-session.json")
     );
     assert_eq!(
-        dirs.workspace_session_pre_v10_file(),
-        root.join("state/workspace-session.pre-v10.json")
-    );
-    assert_eq!(
         dirs.installation_id_file(),
         root.join("state/installation-id")
     );

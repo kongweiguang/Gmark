@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{FontWeightDef, Theme};
 
-#[path = "parts/markdown_style_pack.rs"]
+#[path = "defs/markdown_style_pack.rs"]
 mod pack;
-#[path = "parts/markdown_style_patch.rs"]
+#[path = "defs/markdown_style_patch.rs"]
 mod patch;
 
 pub use pack::{MarkdownStylePack, MarkdownStyleRegistry, MarkdownStyleSummary};

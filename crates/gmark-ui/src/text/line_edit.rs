@@ -181,6 +181,7 @@ pub fn plan_line_operation(
 
     match operation {
         LineOperation::Indent | LineOperation::Outdent => {
+            let is_indent = matches!(operation, LineOperation::Indent);
             let edit_range = first_line.start..last_line.end;
             let mut replacement = String::with_capacity(edit_range.len());
             let mut changes = Vec::with_capacity(last - first + 1);
@@ -188,26 +189,22 @@ pub fn plan_line_operation(
             for line in &lines[first..=last] {
                 let content = &text[line.start..line.content_end];
                 let ending = &text[line.content_end..line.end];
-                match operation {
-                    LineOperation::Indent => {
-                        changes.push((line.start, 0, 4));
-                        replacement.push_str("    ");
-                        replacement.push_str(content);
-                    }
-                    LineOperation::Outdent => {
-                        let removed = if content.starts_with('\t') {
-                            1
-                        } else {
-                            content
-                                .bytes()
-                                .take_while(|byte| *byte == b' ')
-                                .count()
-                                .min(4)
-                        };
-                        changes.push((line.start, removed, 0));
-                        replacement.push_str(&content[removed..]);
-                    }
-                    _ => unreachable!(),
+                if is_indent {
+                    changes.push((line.start, 0, 4));
+                    replacement.push_str("    ");
+                    replacement.push_str(content);
+                } else {
+                    let removed = if content.starts_with('\t') {
+                        1
+                    } else {
+                        content
+                            .bytes()
+                            .take_while(|byte| *byte == b' ')
+                            .count()
+                            .min(4)
+                    };
+                    changes.push((line.start, removed, 0));
+                    replacement.push_str(&content[removed..]);
                 }
                 replacement.push_str(ending);
             }

@@ -30,16 +30,23 @@ const CLAUDE_LIGHT_ID: &str = "claude-light";
 /// only platform appearance resolution and rendering behavior.
 pub use gmark_config::{ThemeAppearance, ThemePalette};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResolvedAppearance {
+    Light,
+    Dark,
+}
+
 fn resolve_theme_appearance(
     appearance: ThemeAppearance,
     platform: WindowAppearance,
-) -> ThemeAppearance {
+) -> ResolvedAppearance {
     match appearance {
         ThemeAppearance::System => match platform {
-            WindowAppearance::Light | WindowAppearance::VibrantLight => ThemeAppearance::Light,
-            WindowAppearance::Dark | WindowAppearance::VibrantDark => ThemeAppearance::Dark,
+            WindowAppearance::Light | WindowAppearance::VibrantLight => ResolvedAppearance::Light,
+            WindowAppearance::Dark | WindowAppearance::VibrantDark => ResolvedAppearance::Dark,
         },
-        fixed => fixed,
+        ThemeAppearance::Light => ResolvedAppearance::Light,
+        ThemeAppearance::Dark => ResolvedAppearance::Dark,
     }
 }
 
@@ -70,29 +77,18 @@ pub fn resolved_theme_id(
 ) -> &'static str {
     let appearance = resolve_theme_appearance(appearance, platform);
     match (palette, appearance) {
-        (ThemePalette::GMark, ThemeAppearance::Dark) => GMARK_DARK_ID,
-        (ThemePalette::GMark, ThemeAppearance::Light) => GMARK_LIGHT_ID,
-        (ThemePalette::Paper, ThemeAppearance::Dark) => PAPER_DARK_ID,
-        (ThemePalette::Paper, ThemeAppearance::Light) => PAPER_LIGHT_ID,
-        (ThemePalette::Xcode, ThemeAppearance::Dark) => XCODE_DARK_ID,
-        (ThemePalette::Xcode, ThemeAppearance::Light) => XCODE_LIGHT_ID,
-        (ThemePalette::Fleet, ThemeAppearance::Dark) => FLEET_DARK_ID,
-        (ThemePalette::Fleet, ThemeAppearance::Light) => FLEET_LIGHT_ID,
-        (ThemePalette::Obsidian, ThemeAppearance::Dark) => OBSIDIAN_DARK_ID,
-        (ThemePalette::Obsidian, ThemeAppearance::Light) => OBSIDIAN_LIGHT_ID,
-        (ThemePalette::Claude, ThemeAppearance::Dark) => CLAUDE_DARK_ID,
-        (ThemePalette::Claude, ThemeAppearance::Light) => CLAUDE_LIGHT_ID,
-        (
-            ThemePalette::GMark
-            | ThemePalette::Paper
-            | ThemePalette::Xcode
-            | ThemePalette::Fleet
-            | ThemePalette::Obsidian
-            | ThemePalette::Claude,
-            ThemeAppearance::System,
-        ) => {
-            unreachable!("system appearance must be resolved before selecting a theme")
-        }
+        (ThemePalette::GMark, ResolvedAppearance::Dark) => GMARK_DARK_ID,
+        (ThemePalette::GMark, ResolvedAppearance::Light) => GMARK_LIGHT_ID,
+        (ThemePalette::Paper, ResolvedAppearance::Dark) => PAPER_DARK_ID,
+        (ThemePalette::Paper, ResolvedAppearance::Light) => PAPER_LIGHT_ID,
+        (ThemePalette::Xcode, ResolvedAppearance::Dark) => XCODE_DARK_ID,
+        (ThemePalette::Xcode, ResolvedAppearance::Light) => XCODE_LIGHT_ID,
+        (ThemePalette::Fleet, ResolvedAppearance::Dark) => FLEET_DARK_ID,
+        (ThemePalette::Fleet, ResolvedAppearance::Light) => FLEET_LIGHT_ID,
+        (ThemePalette::Obsidian, ResolvedAppearance::Dark) => OBSIDIAN_DARK_ID,
+        (ThemePalette::Obsidian, ResolvedAppearance::Light) => OBSIDIAN_LIGHT_ID,
+        (ThemePalette::Claude, ResolvedAppearance::Dark) => CLAUDE_DARK_ID,
+        (ThemePalette::Claude, ResolvedAppearance::Light) => CLAUDE_LIGHT_ID,
     }
 }
 
@@ -121,32 +117,23 @@ fn build_theme(
 ) -> (String, Theme) {
     let resolved_appearance = resolve_theme_appearance(appearance, platform);
     let (id, theme) = match (palette, resolved_appearance) {
-        (ThemePalette::GMark, ThemeAppearance::Dark) => (GMARK_DARK_ID, Theme::gmark_dark()),
-        (ThemePalette::GMark, ThemeAppearance::Light) => (GMARK_LIGHT_ID, Theme::gmark_light()),
-        (ThemePalette::Paper, ThemeAppearance::Dark) => (PAPER_DARK_ID, Theme::paper_dark()),
-        (ThemePalette::Paper, ThemeAppearance::Light) => (PAPER_LIGHT_ID, Theme::paper_light()),
-        (ThemePalette::Xcode, ThemeAppearance::Dark) => (XCODE_DARK_ID, Theme::xcode_dark()),
-        (ThemePalette::Xcode, ThemeAppearance::Light) => (XCODE_LIGHT_ID, Theme::xcode_light()),
-        (ThemePalette::Fleet, ThemeAppearance::Dark) => (FLEET_DARK_ID, Theme::fleet_dark()),
-        (ThemePalette::Fleet, ThemeAppearance::Light) => (FLEET_LIGHT_ID, Theme::fleet_light()),
-        (ThemePalette::Obsidian, ThemeAppearance::Dark) => {
+        (ThemePalette::GMark, ResolvedAppearance::Dark) => (GMARK_DARK_ID, Theme::gmark_dark()),
+        (ThemePalette::GMark, ResolvedAppearance::Light) => (GMARK_LIGHT_ID, Theme::gmark_light()),
+        (ThemePalette::Paper, ResolvedAppearance::Dark) => (PAPER_DARK_ID, Theme::paper_dark()),
+        (ThemePalette::Paper, ResolvedAppearance::Light) => (PAPER_LIGHT_ID, Theme::paper_light()),
+        (ThemePalette::Xcode, ResolvedAppearance::Dark) => (XCODE_DARK_ID, Theme::xcode_dark()),
+        (ThemePalette::Xcode, ResolvedAppearance::Light) => (XCODE_LIGHT_ID, Theme::xcode_light()),
+        (ThemePalette::Fleet, ResolvedAppearance::Dark) => (FLEET_DARK_ID, Theme::fleet_dark()),
+        (ThemePalette::Fleet, ResolvedAppearance::Light) => (FLEET_LIGHT_ID, Theme::fleet_light()),
+        (ThemePalette::Obsidian, ResolvedAppearance::Dark) => {
             (OBSIDIAN_DARK_ID, Theme::obsidian_dark())
         }
-        (ThemePalette::Obsidian, ThemeAppearance::Light) => {
+        (ThemePalette::Obsidian, ResolvedAppearance::Light) => {
             (OBSIDIAN_LIGHT_ID, Theme::obsidian_light())
         }
-        (ThemePalette::Claude, ThemeAppearance::Dark) => (CLAUDE_DARK_ID, Theme::claude_dark()),
-        (ThemePalette::Claude, ThemeAppearance::Light) => (CLAUDE_LIGHT_ID, Theme::claude_light()),
-        (
-            ThemePalette::GMark
-            | ThemePalette::Paper
-            | ThemePalette::Xcode
-            | ThemePalette::Fleet
-            | ThemePalette::Obsidian
-            | ThemePalette::Claude,
-            ThemeAppearance::System,
-        ) => {
-            unreachable!("system appearance must be resolved before building a theme")
+        (ThemePalette::Claude, ResolvedAppearance::Dark) => (CLAUDE_DARK_ID, Theme::claude_dark()),
+        (ThemePalette::Claude, ResolvedAppearance::Light) => {
+            (CLAUDE_LIGHT_ID, Theme::claude_light())
         }
     };
     (id.into(), theme)
@@ -290,8 +277,8 @@ impl ThemeManager {
             self.selected_preference.appearance,
             self.last_platform_appearance,
         ) {
-            ThemeAppearance::Light => ThemePackAppearance::Light,
-            ThemeAppearance::Dark | ThemeAppearance::System => ThemePackAppearance::Dark,
+            ResolvedAppearance::Light => ThemePackAppearance::Light,
+            ResolvedAppearance::Dark => ThemePackAppearance::Dark,
         }
     }
 

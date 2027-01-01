@@ -7,7 +7,7 @@ use std::{path::Path, sync::Arc};
 use gmark_config::DEFAULT_MARKDOWN_STYLE_ID;
 
 use super::{
-    ThemeAppearance, ThemeManager, ThemePalette, ThemePreference, build_theme,
+    ResolvedAppearance, ThemeAppearance, ThemeManager, ThemePalette, ThemePreference, build_theme,
     parse_builtin_concrete_id, resolve_theme_appearance, resolved_theme_id,
 };
 use crate::theme::{
@@ -417,8 +417,8 @@ impl ThemeManager {
             ));
         }
         let target_polarity = match resolve_theme_appearance(appearance, platform) {
-            ThemeAppearance::Light => ThemePackAppearance::Light,
-            ThemeAppearance::Dark | ThemeAppearance::System => ThemePackAppearance::Dark,
+            ResolvedAppearance::Light => ThemePackAppearance::Light,
+            ResolvedAppearance::Dark => ThemePackAppearance::Dark,
         };
         if let Some(family) = self.theme_registry.family(id)
             && let Some(variant) = family.resolve_variant(target_polarity)

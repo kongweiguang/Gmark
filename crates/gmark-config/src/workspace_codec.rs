@@ -1,23 +1,17 @@
 // @author kongweiguang
 
-//! `workspace-session.json` 的版本兼容解码、迁移和安全归一化。
+//! `workspace-session.json` 的 v10 解码、严格校验与安全归一化。
 
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashSet, path::Path};
 
 use anyhow::{Result, bail};
-use serde::Deserialize;
 
 use crate::workspace_session::{
     WorkspaceSession, WorkspaceSessionDocumentRef, WorkspaceSessionPane, WorkspaceSessionPaneId,
     WorkspaceSessionPaneNode, WorkspaceSessionPaneViewState, WorkspaceSessionRegistry,
-    WorkspaceSessionSelection, WorkspaceSessionTab, WorkspaceSessionWindow,
+    WorkspaceSessionTab, WorkspaceSessionWindow,
 };
 
-const LEGACY_SESSION_VERSION: u32 = 1;
-const TRANSITIONAL_NON_BOARD_REGISTRY_VERSION: u32 = 9;
 pub(crate) const CURRENT_REGISTRY_VERSION: u32 = 10;
 pub(crate) const SESSION_FILE_LIMIT: u64 = 1024 * 1024;
 pub(crate) const SESSION_TAB_LIMIT: usize = 100;
@@ -29,58 +23,7 @@ const SESSION_OPAQUE_MAX_BYTES: usize = 64 * 1024;
 const SESSION_OPAQUE_MAX_ITEMS: usize = 128;
 const SESSION_OPAQUE_MAX_STRING: usize = 4096;
 
-#[derive(Clone, Debug, Deserialize)]
-struct LegacyWorkspaceSession {
-    version: u32,
-    tabs: Vec<LegacyWorkspaceSessionTab>,
-    active_index: usize,
-    #[serde(default)]
-    workspace_root: Option<PathBuf>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct LegacyWorkspaceSessionRegistry {
-    version: u32,
-    windows: Vec<LegacyWorkspaceSessionWindow>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct LegacyWorkspaceSessionWindow {
-    id: uuid::Uuid,
-    tabs: Vec<LegacyWorkspaceSessionTab>,
-    active_index: usize,
-    #[serde(default)]
-    workspace_root: Option<PathBuf>,
-    #[serde(default)]
-    window: Option<WorkspaceSessionWindow>,
-    #[serde(default)]
-    workspace_panel_width: Option<f32>,
-    #[serde(default)]
-    workspace_docked_open: Option<bool>,
-    #[serde(default)]
-    document_sidebar_width: Option<f32>,
-    #[serde(default)]
-    document_sidebar_docked_open: Option<bool>,
-    #[serde(default)]
-    split_pane_ratio: Option<f32>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct LegacyWorkspaceSessionTab {
-    path: PathBuf,
-    #[serde(default)]
-    pinned: bool,
-    #[serde(default)]
-    view_mode: Option<String>,
-    #[serde(default)]
-    selection: Option<WorkspaceSessionSelection>,
-    #[serde(default)]
-    scroll_x: Option<f32>,
-    #[serde(default)]
-    scroll_y: Option<f32>,
-}
-
-/// 解码 v1-v10 registry。旧版本在此转换为 v10 root+map 结构。
+/// 仅解码并校验 v10 `workspace-session.json` registry；拒绝一切旧版本或未知版本。
 pub(crate) fn decode_registry(bytes: &[u8]) -> Result<WorkspaceSessionRegistry> {
     let value: serde_json::Value = serde_json::from_slice(bytes)?;
     let version = value
@@ -88,132 +31,12 @@ pub(crate) fn decode_registry(bytes: &[u8]) -> Result<WorkspaceSessionRegistry> 
         .and_then(serde_json::Value::as_u64)
         .and_then(|version| u32::try_from(version).ok())
         .unwrap_or_default();
-    match version {
-        CURRENT_REGISTRY_VERSION => {
-            let mut registry: WorkspaceSessionRegistry = serde_json::from_value(value)?;
-            registry.version = CURRENT_REGISTRY_VERSION;
-            Ok(registry)
-        }
-        TRANSITIONAL_NON_BOARD_REGISTRY_VERSION => {
-            if value_contains_board_marker(&value) {
-                bail!("workspace session registry version {version} contains Board-owned data");
-            }
-            decode_legacy_registry(value, version)
-        }
-        LEGACY_SESSION_VERSION => {
-            let legacy: LegacyWorkspaceSession = serde_json::from_value(value)?;
-            if legacy.version != LEGACY_SESSION_VERSION {
-                bail!("invalid legacy workspace session version");
-            }
-            let tabs = legacy.tabs.into_iter().map(legacy_tab).collect::<Vec<_>>();
-            Ok(WorkspaceSessionRegistry {
-                version: CURRENT_REGISTRY_VERSION,
-                windows: vec![legacy_session(
-                    uuid::Uuid::new_v4(),
-                    tabs,
-                    legacy.active_index,
-                    legacy.workspace_root,
-                )],
-            })
-        }
-        2..=8 => decode_legacy_registry(value, version),
-        version => bail!("unsupported workspace session registry version {version}"),
+    if version != CURRENT_REGISTRY_VERSION {
+        bail!("unsupported workspace session registry version {version}");
     }
-}
-
-fn decode_legacy_registry(
-    value: serde_json::Value,
-    version: u32,
-) -> Result<WorkspaceSessionRegistry> {
-    let legacy: LegacyWorkspaceSessionRegistry = serde_json::from_value(value)?;
-    if legacy.version != version {
-        bail!("invalid legacy workspace session version");
-    }
-    let windows = legacy
-        .windows
-        .into_iter()
-        .map(|window| {
-            let tabs = window.tabs.into_iter().map(legacy_tab).collect::<Vec<_>>();
-            let mut session =
-                legacy_session(window.id, tabs, window.active_index, window.workspace_root);
-            session.window = window.window;
-            session.workspace_panel_width = window.workspace_panel_width;
-            session.workspace_docked_open = window.workspace_docked_open;
-            session.document_sidebar_width = window.document_sidebar_width;
-            session.document_sidebar_docked_open = window.document_sidebar_docked_open;
-            session.split_pane_ratio = window.split_pane_ratio;
-            session
-        })
-        .collect::<Vec<_>>();
-    Ok(WorkspaceSessionRegistry {
-        version: CURRENT_REGISTRY_VERSION,
-        windows,
-    })
-}
-
-fn legacy_tab(tab: LegacyWorkspaceSessionTab) -> WorkspaceSessionTab {
-    let mut value = WorkspaceSessionTab::new(tab.path, tab.pinned);
-    value.state.view_mode = tab.view_mode;
-    value.state.selection = tab.selection;
-    value.state.scroll_x = tab.scroll_x;
-    value.state.scroll_y = tab.scroll_y;
-    value
-}
-
-/// Migrate the private flat DTO used by v1-v9 into the canonical single-leaf
-/// representation.  No legacy shape is exposed by the public session model.
-fn legacy_session(
-    id: uuid::Uuid,
-    tabs: Vec<WorkspaceSessionTab>,
-    active_index: usize,
-    workspace_root: Option<PathBuf>,
-) -> WorkspaceSession {
-    let mut session = WorkspaceSession::single_pane(id, workspace_root);
-    let pane_id = session.focused_pane;
-    let active_tab = tabs
-        .get(active_index.min(tabs.len().saturating_sub(1)))
-        .map(|tab| tab.id);
-    session
-        .panes
-        .insert(pane_id, WorkspaceSessionPane::new(tabs, active_tab));
-    session
-}
-
-// A short-lived build wrote ordinary sessions as v9 before that version was reserved for Board.
-// Accept only the data shape owned by main; silently dropping Board state would corrupt recovery.
-fn value_contains_board_marker(value: &serde_json::Value) -> bool {
-    let windows_have_marker = value
-        .get("windows")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|window| window.get("tabs").and_then(serde_json::Value::as_array))
-        .flatten()
-        .any(|tab| {
-            tab.get("board").is_some()
-                || tab.get("view_mode").and_then(serde_json::Value::as_str) == Some("board")
-        });
-    let legacy_have_marker = value
-        .get("tabs")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .any(|tab| {
-            tab.get("board").is_some()
-                || tab.get("view_mode").and_then(serde_json::Value::as_str) == Some("board")
-        });
-    windows_have_marker || legacy_have_marker
-}
-
-/// 判断原始内容是否需要创建 v10 迁移备份。
-pub(crate) fn is_pre_v10_bytes(bytes: &[u8]) -> bool {
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
-        return false;
-    };
-    value
-        .get("version")
-        .and_then(serde_json::Value::as_u64)
-        .is_some_and(|version| version < u64::from(CURRENT_REGISTRY_VERSION))
+    let mut registry: WorkspaceSessionRegistry = serde_json::from_value(value)?;
+    registry.version = CURRENT_REGISTRY_VERSION;
+    Ok(registry)
 }
 
 /// 归一化并校验 registry 的 pane 引用关系。
@@ -292,9 +115,8 @@ pub(crate) fn normalize_session(mut session: WorkspaceSession) -> Result<Workspa
         .split_pane_ratio
         .filter(|ratio| ratio.is_finite())
         .map(|ratio| ratio.clamp(0.3, 0.7));
-    // v1-v9 stored this split ratio at window level. Preserve it in the focused
-    // view state as the v10 source of truth while retaining the legacy field for
-    // readers that still expose it in the window contract.
+    // When a window-level split ratio is provided without a focused tab ratio,
+    // propagate it to the focused tab's view state as the canonical v10 value.
     if let Some(ratio) = session.split_pane_ratio
         && let Some(pane) = session.panes.get_mut(&session.focused_pane)
         && let Some(tab) = pane

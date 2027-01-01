@@ -21,7 +21,6 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::html::{render_chromium_pdf_html_request, render_html_request};
-use crate::templates::ExportTemplatePaperSize;
 use crate::{
     ExportBackend, ExportCancellation, ExportEngine, ExportOptions, ExportRequest, ExportTheme,
     TypstPaperSize,
@@ -253,7 +252,7 @@ pub fn chromium_pdf_params() -> PrintToPdfParams {
 /// Chromium print settings sized to match the requested [`TypstPaperSize`].
 pub fn chromium_pdf_params_for_paper(paper_size: TypstPaperSize) -> PrintToPdfParams {
     let (paper_width, paper_height) =
-        ExportTemplatePaperSize::from_typst_paper_size(paper_size).inches();
+        crate::templates::export_paper_size_from_typst(paper_size).inches();
     PrintToPdfParams {
         print_background: Some(true),
         prefer_css_page_size: Some(true),

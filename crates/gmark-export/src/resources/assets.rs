@@ -301,7 +301,8 @@ fn unique_export_asset_path(directory: &Path, preferred_name: &str) -> anyhow::R
         .filter(|value| !value.is_empty())
         .unwrap_or("resource");
     let extension = preferred.extension().and_then(|value| value.to_str());
-    for index in 0.. {
+    let mut index = 0usize;
+    loop {
         let name = if index == 0 {
             preferred_name.to_owned()
         } else if let Some(extension) = extension {
@@ -322,8 +323,10 @@ fn unique_export_asset_path(directory: &Path, preferred_name: &str) -> anyhow::R
                 });
             }
         }
+        index = index
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("exhausted unique asset name search"))?;
     }
-    unreachable!("unbounded asset name search should always return")
 }
 
 fn files_have_same_contents(source: &Path, target: &Path) -> std::io::Result<bool> {

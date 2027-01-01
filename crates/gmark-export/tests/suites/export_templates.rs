@@ -181,7 +181,7 @@ fn paper_size_matches_across_chromium_css_and_cdp_inches() {
         assert_eq!(params.paper_width, Some(w));
         assert_eq!(params.paper_height, Some(h));
         assert_eq!(
-            ExportTemplatePaperSize::from_typst_paper_size(paper).inches(),
+            gmark_export::export_paper_size_from_typst(paper).inches(),
             (w, h)
         );
 

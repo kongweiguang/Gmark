@@ -23,7 +23,7 @@ use gmark_typst::{
 
 use crate::images::{read_bounded_regular_image, resolve_local_image_path_with_root};
 use crate::resources::{is_file_uri_destination, is_safe_export_url, standalone_media_line};
-use crate::templates::{ExportTemplatePaperSize, ResolvedExportTemplate, parse_hex_color};
+use crate::templates::{ResolvedExportTemplate, parse_hex_color};
 use crate::{
     ExportBackend, ExportCancellation, ExportColor, ExportColorScheme, ExportMediaMode,
     ExportOptions, ExportRequest, ExportTheme,
@@ -374,7 +374,7 @@ fn export_theme_to_typst(
         .map(ResolvedExportTemplate::typst);
     let effective_paper = tpl
         .and_then(|cfg| cfg.paper_size)
-        .map(ExportTemplatePaperSize::to_typst_paper_size)
+        .map(crate::templates::export_paper_size_to_typst)
         .unwrap_or(paper_size);
     let c = &theme.colors;
     let t = &theme.typography;

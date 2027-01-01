@@ -1,46 +1,46 @@
 // @author kongweiguang
 
-//! Converts GPUI-owned [`Theme`] values into platform-independent [`gmark_export::ExportTheme`].
+//! Converts GPUI-owned [`Theme`] values into platform-independent [`gmark_config::export_contract::ExportTheme`].
 
-use gmark_config::EditorFontStack;
+use gmark_config::{EditorFontStack, export_contract};
 use gpui::{Hsla, Rgba};
 
 use crate::text::source_monospace_font_family;
 
 use super::{FontWeightDef, MarkdownBlockTokens, MarkdownTypographyTokens, Theme};
 
-/// Projects the active GPUI [`Theme`] into an [`gmark_export::ExportTheme`] for HTML/PDF/PNG export.
+/// Projects the active GPUI [`Theme`] into an [`export_contract::ExportTheme`] for HTML/PDF/PNG export.
 #[must_use]
-pub fn export_theme(theme: &Theme) -> gmark_export::ExportTheme {
+pub fn export_theme(theme: &Theme) -> export_contract::ExportTheme {
     export_theme_with_fonts(theme, None, None)
 }
 
-/// Projects the active GPUI [`Theme`] into an [`gmark_export::ExportTheme`] with an optional
-/// custom editor `font_family` forwarded to [`gmark_export::ExportThemeTypography::font_family`].
+/// Projects the active GPUI [`Theme`] into an [`export_contract::ExportTheme`] with an optional
+/// custom editor `font_family` forwarded to [`export_contract::ExportThemeTypography::font_family`].
 #[must_use]
 pub fn export_theme_with_font_family(
     theme: &Theme,
     font_family: Option<String>,
-) -> gmark_export::ExportTheme {
+) -> export_contract::ExportTheme {
     export_theme_with_fonts(theme, font_family, None)
 }
 
-/// Projects the active GPUI [`Theme`] into an [`gmark_export::ExportTheme`] with optional
+/// Projects the active GPUI [`Theme`] into an [`export_contract::ExportTheme`] with optional
 /// primary body and monospace font family overrides.
 #[must_use]
 pub fn export_theme_with_fonts(
     theme: &Theme,
     font_family: Option<String>,
     mono_font_family: Option<String>,
-) -> gmark_export::ExportTheme {
+) -> export_contract::ExportTheme {
     let colors = &theme.colors;
-    gmark_export::ExportTheme {
+    export_contract::ExportTheme {
         color_scheme: if colors.editor_background.l < 0.5 {
-            gmark_export::ExportColorScheme::Dark
+            export_contract::ExportColorScheme::Dark
         } else {
-            gmark_export::ExportColorScheme::Light
+            export_contract::ExportColorScheme::Light
         },
-        colors: gmark_export::ExportThemeColors {
+        colors: export_contract::ExportThemeColors {
             background: color(colors.editor_background),
             text: color(colors.text_default),
             muted: color(colors.workbench.text_tertiary),
@@ -78,7 +78,7 @@ pub fn export_theme_with_fonts(
     }
 }
 
-/// Builds a publication-grade paper-light [`gmark_export::ExportTheme`] while preserving
+/// Builds a publication-grade paper-light [`export_contract::ExportTheme`] while preserving
 /// the active theme's typography, optional `font_family`, and corner dimensions.
 ///
 /// Used as the default export palette so documents exported while editing in dark mode
@@ -87,27 +87,27 @@ pub fn export_theme_with_fonts(
 pub fn paper_light_export_theme(
     theme: &Theme,
     font_family: Option<String>,
-) -> gmark_export::ExportTheme {
+) -> export_contract::ExportTheme {
     paper_light_export_theme_with_fonts(theme, font_family, None)
 }
 
-/// Builds a publication-grade paper-light [`gmark_export::ExportTheme`] with optional
+/// Builds a publication-grade paper-light [`export_contract::ExportTheme`] with optional
 /// body and monospace font family overrides.
 #[must_use]
 pub fn paper_light_export_theme_with_fonts(
     theme: &Theme,
     font_family: Option<String>,
     mono_font_family: Option<String>,
-) -> gmark_export::ExportTheme {
-    use gmark_export::ExportColor;
+) -> export_contract::ExportTheme {
+    use export_contract::ExportColor;
 
     let white = ExportColor::opaque(0xFF, 0xFF, 0xFF);
     let charcoal = ExportColor::opaque(0x1D, 0x1F, 0x23);
     let deep_ink = ExportColor::opaque(0x11, 0x13, 0x17);
 
-    gmark_export::ExportTheme {
-        color_scheme: gmark_export::ExportColorScheme::Light,
-        colors: gmark_export::ExportThemeColors {
+    export_contract::ExportTheme {
+        color_scheme: export_contract::ExportColorScheme::Light,
+        colors: export_contract::ExportThemeColors {
             background: white,
             text: charcoal,
             muted: ExportColor::opaque(0x5C, 0x64, 0x70),
@@ -121,8 +121,8 @@ pub fn paper_light_export_theme_with_fonts(
                 blue: 0x8B,
                 alpha: 0.12,
             },
-            highlight_background: gmark_export::ExportThemeColors::default_highlight_background(
-                gmark_export::ExportColorScheme::Light,
+            highlight_background: export_contract::ExportThemeColors::default_highlight_background(
+                export_contract::ExportColorScheme::Light,
             ),
             table_header_background: ExportColor::opaque(0xF3, 0xF5, 0xF8),
             table_cell_background: white,
@@ -152,7 +152,7 @@ pub fn paper_light_export_theme_with_fonts(
     }
 }
 
-/// Resolves the [`gmark_export::ExportTheme`] according to the user's export theme preference.
+/// Resolves the [`export_contract::ExportTheme`] according to the user's export theme preference.
 ///
 /// When `follow_editor_theme` is `true`, returns the active editor theme's colors;
 /// otherwise returns the publication-grade [`paper_light_export_theme`].
@@ -161,18 +161,18 @@ pub fn resolve_export_theme(
     theme: &Theme,
     follow_editor_theme: bool,
     font_family: Option<String>,
-) -> gmark_export::ExportTheme {
+) -> export_contract::ExportTheme {
     resolve_export_theme_with_fonts(theme, follow_editor_theme, font_family, None)
 }
 
-/// Resolves the [`gmark_export::ExportTheme`] with optional body and monospace font overrides.
+/// Resolves the [`export_contract::ExportTheme`] with optional body and monospace font overrides.
 #[must_use]
 pub fn resolve_export_theme_with_fonts(
     theme: &Theme,
     follow_editor_theme: bool,
     font_family: Option<String>,
     mono_font_family: Option<String>,
-) -> gmark_export::ExportTheme {
+) -> export_contract::ExportTheme {
     if follow_editor_theme {
         export_theme_with_fonts(theme, font_family, mono_font_family)
     } else {
@@ -185,7 +185,7 @@ fn export_typography(
     theme: &Theme,
     font_family: Option<String>,
     mono_font_family: Option<String>,
-) -> gmark_export::ExportThemeTypography {
+) -> export_contract::ExportThemeTypography {
     let legacy = &theme.typography;
     let ms = &theme.markdown_style.typography;
     let defaults = MarkdownTypographyTokens::default();
@@ -212,7 +212,7 @@ fn export_typography(
     } else {
         &legacy.h1_weight
     };
-    gmark_export::ExportThemeTypography {
+    export_contract::ExportThemeTypography {
         text_size: pick_f32(ms.text_size, legacy.text_size, defaults.text_size),
         text_line_height: pick_f32(
             ms.text_line_height,
@@ -235,7 +235,7 @@ fn export_typography(
 }
 
 /// 优先读取 `theme.markdown_style.blocks` 圆角令牌，并在仅修改历史 `theme.dimensions` 字段时回退兼容。
-fn export_dimensions(theme: &Theme) -> gmark_export::ExportThemeDimensions {
+fn export_dimensions(theme: &Theme) -> export_contract::ExportThemeDimensions {
     let blocks = &theme.markdown_style.blocks;
     let defaults = MarkdownBlockTokens::default();
     let pick_f32 = |style_val: f32, legacy_val: f32, default_val: f32| {
@@ -245,7 +245,7 @@ fn export_dimensions(theme: &Theme) -> gmark_export::ExportThemeDimensions {
             legacy_val
         }
     };
-    gmark_export::ExportThemeDimensions {
+    export_contract::ExportThemeDimensions {
         callout_radius: pick_f32(
             blocks.callout_radius,
             theme.dimensions.callout_radius,
@@ -301,9 +301,9 @@ fn merge_mono_font_fallbacks(
     (!merged.is_empty()).then(|| merged.join(", "))
 }
 
-fn color(color: Hsla) -> gmark_export::ExportColor {
+fn color(color: Hsla) -> export_contract::ExportColor {
     let color = Rgba::from(color);
-    gmark_export::ExportColor {
+    export_contract::ExportColor {
         red: channel(color.r),
         green: channel(color.g),
         blue: channel(color.b),
@@ -315,16 +315,16 @@ fn channel(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-fn font_weight(weight: &FontWeightDef) -> gmark_export::ExportFontWeight {
+fn font_weight(weight: &FontWeightDef) -> export_contract::ExportFontWeight {
     match weight {
-        FontWeightDef::Thin => gmark_export::ExportFontWeight::Thin,
-        FontWeightDef::Light => gmark_export::ExportFontWeight::Light,
-        FontWeightDef::Normal => gmark_export::ExportFontWeight::Normal,
-        FontWeightDef::Medium => gmark_export::ExportFontWeight::Medium,
-        FontWeightDef::Semibold => gmark_export::ExportFontWeight::Semibold,
-        FontWeightDef::Bold => gmark_export::ExportFontWeight::Bold,
-        FontWeightDef::Extrabold => gmark_export::ExportFontWeight::Extrabold,
-        FontWeightDef::Black => gmark_export::ExportFontWeight::Black,
+        FontWeightDef::Thin => export_contract::ExportFontWeight::Thin,
+        FontWeightDef::Light => export_contract::ExportFontWeight::Light,
+        FontWeightDef::Normal => export_contract::ExportFontWeight::Normal,
+        FontWeightDef::Medium => export_contract::ExportFontWeight::Medium,
+        FontWeightDef::Semibold => export_contract::ExportFontWeight::Semibold,
+        FontWeightDef::Bold => export_contract::ExportFontWeight::Bold,
+        FontWeightDef::Extrabold => export_contract::ExportFontWeight::Extrabold,
+        FontWeightDef::Black => export_contract::ExportFontWeight::Black,
     }
 }
 

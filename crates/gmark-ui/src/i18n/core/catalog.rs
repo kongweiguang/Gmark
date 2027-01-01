@@ -52,7 +52,10 @@ impl I18nManager {
     #[must_use]
     pub fn new_with_language_id(language_id: &str) -> Self {
         let catalog = gmark_i18n::I18nCatalog::new_with_language_id(language_id);
-        let strings = Arc::new(I18nStrings::from_translation_bundle(catalog.strings()));
+        let strings = Arc::new(I18nStrings::from_translation_bundle_with_id(
+            catalog.strings(),
+            catalog.current_language_id(),
+        ));
         Self {
             catalog,
             strings,
@@ -195,14 +198,25 @@ impl I18nManager {
     }
 
     fn refresh_strings(&mut self) {
-        self.strings = Arc::new(I18nStrings::from_translation_bundle(self.catalog.strings()));
+        self.strings = Arc::new(I18nStrings::from_translation_bundle_with_id(
+            self.catalog.strings(),
+            self.catalog.current_language_id(),
+        ));
     }
 }
 
 impl I18nStrings {
-    /// Projects a complete domain bundle onto the strongly typed UI API.
+    /// Returns `true` when the active BCP-47 language identifier belongs to Chinese (`zh*`).
     #[must_use]
-    pub fn from_translation_bundle(bundle: &gmark_i18n::TranslationBundle) -> Self {
+    pub fn is_chinese(&self) -> bool {
+        gmark_i18n::is_chinese_language_id(&self.language_id)
+    }
+
+    /// Projects a complete domain bundle onto the strongly typed UI API, returning an error if
+    /// the bundle schema diverges from [`I18nStrings`].
+    pub fn try_from_translation_bundle(
+        bundle: &gmark_i18n::TranslationBundle,
+    ) -> Result<Self, serde_json::Error> {
         let mut values = Map::new();
         for (key, text) in bundle.scalars() {
             values.insert(key.clone(), Value::String(text.clone()));
@@ -219,21 +233,44 @@ impl I18nStrings {
             );
         }
         serde_json::from_value(Value::Object(values))
-            .expect("gmark-i18n translation schema must match the UI string adapter")
+    }
+
+    /// Projects a complete domain bundle onto the strongly typed UI API.
+    ///
+    /// Logs schema mismatches and falls back to default empty strings instead of panicking in UI paths.
+    #[must_use]
+    pub fn from_translation_bundle(bundle: &gmark_i18n::TranslationBundle) -> Self {
+        Self::try_from_translation_bundle(bundle).unwrap_or_else(|error| {
+            eprintln!("gmark-i18n translation schema mismatch with UI string adapter: {error}");
+            Self::default()
+        })
+    }
+
+    /// Projects a domain bundle and stamps the resolved BCP-47 `language_id`.
+    #[must_use]
+    pub fn from_translation_bundle_with_id(
+        bundle: &gmark_i18n::TranslationBundle,
+        language_id: &str,
+    ) -> Self {
+        let mut strings = Self::from_translation_bundle(bundle);
+        strings.language_id = language_id.to_owned();
+        strings
     }
 
     /// Built-in Simplified Chinese strings, sourced from `gmark-i18n`.
     #[must_use]
     pub fn zh_cn() -> Self {
-        Self::for_language_id(gmark_i18n::BUILTIN_LANGUAGE_ZH_CN_ID)
-            .expect("the built-in Chinese catalog must exist")
+        let catalog =
+            gmark_i18n::I18nCatalog::new_with_language_id(gmark_i18n::BUILTIN_LANGUAGE_ZH_CN_ID);
+        Self::from_translation_bundle_with_id(catalog.strings(), catalog.current_language_id())
     }
 
     /// Built-in English strings, sourced from `gmark-i18n`.
     #[must_use]
     pub fn en_us() -> Self {
-        Self::for_language_id(gmark_i18n::BUILTIN_LANGUAGE_EN_US_ID)
-            .expect("the built-in English catalog must exist")
+        let catalog =
+            gmark_i18n::I18nCatalog::new_with_language_id(gmark_i18n::BUILTIN_LANGUAGE_EN_US_ID);
+        Self::from_translation_bundle_with_id(catalog.strings(), catalog.current_language_id())
     }
 
     /// Returns the typed projection of a built-in language.
@@ -242,7 +279,10 @@ impl I18nStrings {
         match language_id {
             gmark_i18n::BUILTIN_LANGUAGE_ZH_CN_ID | gmark_i18n::BUILTIN_LANGUAGE_EN_US_ID => {
                 let catalog = gmark_i18n::I18nCatalog::new_with_language_id(language_id);
-                Some(Self::from_translation_bundle(catalog.strings()))
+                Some(Self::from_translation_bundle_with_id(
+                    catalog.strings(),
+                    catalog.current_language_id(),
+                ))
             }
             _ => None,
         }

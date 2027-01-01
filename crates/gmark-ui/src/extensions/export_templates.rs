@@ -2,9 +2,9 @@
 
 //! GPUI global manager for user-supplied declarative export template packs.
 //!
-//! `gmark-export` stays serde-free, so this adapter owns bounded JSON/TOML
-//! parsing, symlink/reparse rejection, duplicate-ID diagnostics, atomic import,
-//! safe deletion, and snapshot-preserving directory reloads.
+//! `gmark-config::export_contract` stays serde-free, so this adapter owns bounded
+//! JSON/TOML parsing, symlink/reparse rejection, duplicate-ID diagnostics, atomic
+//! import, safe deletion, and snapshot-preserving directory reloads.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -12,13 +12,14 @@ use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail};
-use gmark_config::{
-    MAX_PACK_BYTES, PackKind, atomic_write_pack_file, has_allowed_pack_extension, validate_pack_id,
-};
-use gmark_export::{
+use gmark_config::export_contract::{
     ExportTemplateDiagnostic, ExportTemplateDiagnosticSeverity, ExportTemplateRegistry,
     ExportTemplateSummary, ResolvedExportTemplate, validate_export_template,
 };
+use gmark_config::{
+    MAX_PACK_BYTES, PackKind, atomic_write_pack_file, has_allowed_pack_extension, validate_pack_id,
+};
+use gmark_file_platform::is_symlink_or_junction;
 use gpui::Global;
 use serde::Deserialize;
 
@@ -547,15 +548,6 @@ fn remove_sibling_if_matching_id(path: &Path, dir: &Path, expected_id: &str) -> 
     }
 }
 
-#[cfg(windows)]
 fn is_symlink_or_reparse_point(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt as _;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-    metadata.file_type().is_symlink()
-        || (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
-}
-
-#[cfg(not(windows))]
-fn is_symlink_or_reparse_point(metadata: &fs::Metadata) -> bool {
-    metadata.file_type().is_symlink()
+    is_symlink_or_junction(metadata)
 }
