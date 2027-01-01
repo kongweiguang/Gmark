@@ -70,9 +70,12 @@ impl Block {
             || self.ime_composition.is_some()
             || rejecting
             || self.marked_range.is_some()
-            || self.code_language_marked_range.is_some()
-            || self.math_marked_range.is_some()
-            || self.math_source_marked_range.is_some()
+            || self
+                .code_state()
+                .is_some_and(|c| c.language_marked_range.is_some())
+            || self
+                .math_state()
+                .is_some_and(|m| m.marked_range.is_some() || m.source_marked_range.is_some())
     }
 
     /// 为块内全部可编辑焦点句柄注册失焦收敛，避免切出块或 OS 丢失终态时残留未结束的原生 IME 组合。
@@ -90,10 +93,12 @@ impl Block {
             if set.insert((window_id, entity_id, 0)) {
                 base_registered = true;
                 handles.push(self.focus_handle.clone());
-                handles.push(self.math_source_focus_handle.clone());
-                handles.push(self.math_structure_focus_handle.clone());
+                handles.push(self.ensure_math_source_focus_handle(cx));
+                handles.push(self.ensure_math_structure_focus_handle(cx));
             }
-            if let Some(code_lang_handle) = self.code_language_focus_handle.as_ref()
+            if let Some(code_lang_handle) = self
+                .code_state()
+                .and_then(|c| c.language_focus_handle.as_ref())
                 && set.insert((window_id, entity_id, 1))
             {
                 handles.push(code_lang_handle.clone());

@@ -10,8 +10,9 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.math_structure_focus_handle.focus(window, cx);
-        self.math_palette_drag_anchor = Some(event.position);
+        self.ensure_math_structure_focus_handle(cx)
+            .focus(window, cx);
+        self.math_state_mut().palette_drag_anchor = Some(event.position);
         cx.stop_propagation();
     }
 
@@ -21,20 +22,26 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(previous) = self.math_palette_drag_anchor.replace(event.position) else {
+        let Some(previous) = self
+            .math_state_mut()
+            .palette_drag_anchor
+            .replace(event.position)
+        else {
             return;
         };
-        self.math_palette_offset.x += event.position.x - previous.x;
-        self.math_palette_offset.y += event.position.y - previous.y;
+        self.math_state_mut().palette_offset.x += event.position.x - previous.x;
+        self.math_state_mut().palette_offset.y += event.position.y - previous.y;
         let viewport = window.viewport_size();
         let horizontal_limit = (viewport.width - px(200.0)).max(px(0.0));
         let vertical_limit = (viewport.height - px(64.0)).max(px(0.0));
-        self.math_palette_offset.x = self
-            .math_palette_offset
+        self.math_state_mut().palette_offset.x = self
+            .math_state_mut()
+            .palette_offset
             .x
             .clamp(-horizontal_limit, horizontal_limit);
-        self.math_palette_offset.y = self
-            .math_palette_offset
+        self.math_state_mut().palette_offset.y = self
+            .math_state_mut()
+            .palette_offset
             .y
             .clamp(-vertical_limit, vertical_limit);
         cx.notify();
@@ -46,7 +53,7 @@ impl Block {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.math_palette_drag_anchor = None;
+        self.math_state_mut().palette_drag_anchor = None;
         cx.stop_propagation();
     }
 
@@ -72,7 +79,7 @@ impl Block {
             cx.stop_propagation();
             return;
         }
-        let navigated = if let Some(session) = self.math_edit_session.as_mut() {
+        let navigated = if let Some(session) = self.math_state_mut().edit_session.as_mut() {
             match key {
                 "left" => session
                     .move_cursor_horizontal_with_selection(-1, modifiers.shift)
@@ -195,7 +202,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.math_structure_focus_handle.is_focused(window) {
+        if !self.is_math_structure_focused(window) {
             return;
         }
         self.execute_math_command_live(
@@ -213,7 +220,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.math_structure_focus_handle.is_focused(window) {
+        if !self.is_math_structure_focused(window) {
             return;
         }
         self.execute_math_command_live(

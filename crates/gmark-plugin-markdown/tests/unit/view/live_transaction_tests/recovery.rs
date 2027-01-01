@@ -157,7 +157,9 @@ fn math_palette_paste_normalizes_isolated_cr_before_live_commit(cx: &mut TestApp
             block.sync_math_edit_focus(true, window, cx);
         });
         assert!(
-            math.read(cx).math_edit_session.is_some(),
+            math.read(cx)
+                .math_state()
+                .is_some_and(|m| m.edit_session.is_some()),
             "MathBlock must enter 2D session for paste shortcut"
         );
     });

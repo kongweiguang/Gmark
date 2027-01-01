@@ -59,13 +59,17 @@ impl Block {
                 self.editor_selection_range.as_ref(),
             ),
             crate::perf_bridge::InputPaintSurface::CodeLanguage => (
-                &self.code_language_selected_range,
-                self.code_language_selection_reversed,
+                self.code_state()
+                    .map_or(&(0..0), |c| &c.language_selected_range),
+                self.code_state()
+                    .is_some_and(|c| c.language_selection_reversed),
                 None,
             ),
             crate::perf_bridge::InputPaintSurface::MathSource => (
-                &self.math_source_selected_range,
-                self.math_source_selection_reversed,
+                self.math_state()
+                    .map_or(&(0..0), |m| &m.source_selected_range),
+                self.math_state()
+                    .is_some_and(|m| m.source_selection_reversed),
                 None,
             ),
         };
@@ -134,8 +138,9 @@ impl Block {
             .ime_visible_text(&BlockImeCompositionOwner::MathSource)
             .unwrap_or_else(|| self.math_source_text());
         let range = Self::utf16_range_to_utf8_in(&text, range_utf16);
-        let line = self.math_source_last_layout.as_ref()?;
-        let layout_bounds = self.math_source_last_bounds.unwrap_or(bounds);
+        let math = self.math_state()?;
+        let line = math.source_last_layout.as_ref()?;
+        let layout_bounds = math.source_last_bounds.unwrap_or(bounds);
         let left = layout_bounds.left() + line.x_for_index(range.start);
         let right = layout_bounds.left() + line.x_for_index(range.end);
         Some(Bounds::from_corners(
@@ -152,7 +157,7 @@ impl Block {
     /// projection includes delimiters and can belong to a different inline
     /// fragment entirely.
     pub(super) fn math_input_context(&self) -> Option<(MathSlot, String)> {
-        let session = self.math_edit_session.as_ref()?;
+        let session = self.math_state()?.edit_session.as_ref()?;
         let slot = session.editor().cursor().slot().clone();
         let text = Self::math_slot_text(session, &slot)?;
         Some((slot, text))
@@ -203,7 +208,7 @@ impl Block {
     }
 
     pub(super) fn set_math_selection(&mut self, slot: MathSlot, range: Range<usize>) -> bool {
-        let Some(session) = self.math_edit_session.as_mut() else {
+        let Some(session) = self.math_state_mut().edit_session.as_mut() else {
             return false;
         };
         let document = session.document().clone();
@@ -238,7 +243,9 @@ impl Block {
         let range =
             Self::math_clamped_range(&text, Self::utf16_range_to_utf8_in(&text, range_utf16));
         let preview = self.math_ime_preview_session();
-        let session = preview.as_ref().or(self.math_edit_session.as_ref())?;
+        let session = preview
+            .as_ref()
+            .or_else(|| self.math_state().and_then(|m| m.edit_session.as_ref()))?;
         let document = session.document();
         let anchor = MathCursor2D::at(document, slot.clone(), range.start).ok()?;
         let focus = MathCursor2D::at(document, slot, range.end).ok()?;
@@ -286,15 +293,14 @@ impl EntityInputHandler for Block {
             return text.get(range).map(ToOwned::to_owned);
         }
 
-        if self.math_source_focus_handle.is_focused(_window) {
+        if self.is_math_source_focused(_window) {
             let text = self.math_source_text();
             let range = self.math_source_range_from_utf16(&text, &range_utf16);
             actual_range.replace(Self::utf8_range_to_utf16_in(&text, &range));
             return text.get(range).map(ToOwned::to_owned);
         }
 
-        if self.math_structure_focus_handle.is_focused(_window) && self.math_edit_session.is_some()
-        {
+        if self.is_math_structure_focused(_window) && self.math_state_mut().edit_session.is_some() {
             let (_, text) = self.math_input_context()?;
             let range =
                 Self::math_clamped_range(&text, Self::utf16_range_to_utf8_in(&text, &range_utf16));
@@ -328,7 +334,7 @@ impl EntityInputHandler for Block {
             return self.ime_selected_text_range(&owner);
         }
 
-        if self.math_source_focus_handle.is_focused(_window) {
+        if self.is_math_source_focused(_window) {
             let text = self.math_source_text();
             let (range, reversed) = self.math_source_selection();
             return Some(UTF16Selection {
@@ -337,10 +343,9 @@ impl EntityInputHandler for Block {
             });
         }
 
-        if self.math_structure_focus_handle.is_focused(_window) && self.math_edit_session.is_some()
-        {
+        if self.is_math_structure_focused(_window) && self.math_state_mut().edit_session.is_some() {
             let (_, text) = self.math_input_context()?;
-            let session = self.math_edit_session.as_ref()?;
+            let session = self.math_state()?.edit_session.as_ref()?;
             let (range, reversed) = Self::math_selection_range(
                 session,
                 &session.editor().cursor().slot().clone(),
@@ -353,9 +358,15 @@ impl EntityInputHandler for Block {
         }
 
         if self.is_code_language_focused(_window) {
+            let (selected_range, reversed) = self.code_state().map_or((0..0, false), |c| {
+                (
+                    c.language_selected_range.clone(),
+                    c.language_selection_reversed,
+                )
+            });
             return Some(UTF16Selection {
-                range: self.code_language_range_to_utf16(&self.code_language_selected_range),
-                reversed: self.code_language_selection_reversed,
+                range: self.code_language_range_to_utf16(&selected_range),
+                reversed,
             });
         }
 
@@ -378,27 +389,35 @@ impl EntityInputHandler for Block {
             return self.ime_marked_text_range(&owner);
         }
 
-        if self.math_source_focus_handle.is_focused(window) {
+        if self.is_math_source_focused(window) {
             let text = self.math_source_text();
-            return self.math_source_marked_range.as_ref().map(|range| {
-                let start = range.start.min(text.len());
-                let end = range.end.min(text.len());
-                Self::utf8_range_to_utf16_in(&text, &(start.min(end)..start.max(end)))
-            });
+            return self
+                .math_state()
+                .and_then(|m| m.source_marked_range.as_ref())
+                .map(|range| {
+                    let start = range.start.min(text.len());
+                    let end = range.end.min(text.len());
+                    Self::utf8_range_to_utf16_in(&text, &(start.min(end)..start.max(end)))
+                });
         }
 
-        if self.math_structure_focus_handle.is_focused(window) && self.math_edit_session.is_some() {
+        if self.is_math_structure_focused(window)
+            && self.math_state().is_some_and(|m| m.edit_session.is_some())
+        {
             let (_, text) = self.math_input_context()?;
-            return self.math_marked_range.as_ref().map(|range| {
-                let range = Self::math_clamped_range(&text, range.clone());
-                Self::utf8_range_to_utf16_in(&text, &range)
-            });
+            return self
+                .math_state()
+                .and_then(|m| m.marked_range.as_ref())
+                .map(|range| {
+                    let range = Self::math_clamped_range(&text, range.clone());
+                    Self::utf8_range_to_utf16_in(&text, &range)
+                });
         }
 
         if self.is_code_language_focused(window) {
             return self
-                .code_language_marked_range
-                .as_ref()
+                .code_state()
+                .and_then(|c| c.language_marked_range.as_ref())
                 .map(|range| self.code_language_range_to_utf16(range));
         }
 
@@ -425,20 +444,20 @@ impl EntityInputHandler for Block {
             return;
         }
 
-        if self.math_source_focus_handle.is_focused(window) {
-            self.math_source_marked_range = None;
+        if self.is_math_source_focused(window) {
+            self.math_state_mut().source_marked_range = None;
             return;
         }
 
-        if self.math_structure_focus_handle.is_focused(window) {
-            self.math_marked_range = None;
-            if self.math_edit_session.is_some() {
+        if self.is_math_structure_focused(window) {
+            self.math_state_mut().marked_range = None;
+            if self.math_state_mut().edit_session.is_some() {
                 return;
             }
         }
 
         if self.is_code_language_focused(window) {
-            self.code_language_marked_range = None;
+            self.code_state_mut().language_marked_range = None;
             return;
         }
 

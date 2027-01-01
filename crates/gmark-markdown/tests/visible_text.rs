@@ -216,3 +216,27 @@ fn callout_fold_covers_all_emitted_callout_text() {
         .expect("callout fold");
     assert_eq!(&projection.text[fold.body.clone()], projection.text);
 }
+
+#[test]
+fn visible_text_projection_scales_linearly_on_large_markdown_with_blocked_html() {
+    let chunk = "## Section\n\nParagraph with **bold** `<code><script></code>` and [link](https://example.test).\n\n";
+    let mut source = String::with_capacity(1024 * 1024 + 512);
+    while source.len() < 1024 * 1024 {
+        source.push_str(chunk);
+    }
+    source.push_str("\n<div>ok<script>alert(1)</script>after</div>\n");
+
+    let doc = parse_markdown(&source);
+    let started = std::time::Instant::now();
+    let projection = doc.visible_text_projection();
+    let elapsed = started.elapsed();
+
+    assert!(projection.text.contains("Section"));
+    assert!(projection.text.contains("okafter"));
+    assert!(!projection.text.contains("alert(1)"));
+    // Previously ~161s on 1 MiB due to O(N^2) prefix lowercasing and linear event scans.
+    assert!(
+        elapsed.as_secs() < 5,
+        "visible_text_projection took {elapsed:?} on 1 MiB"
+    );
+}

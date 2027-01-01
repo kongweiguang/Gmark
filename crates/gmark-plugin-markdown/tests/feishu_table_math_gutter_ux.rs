@@ -297,8 +297,8 @@ fn inline_math_unclosed_latex_preserves_range_and_auto_recovers(cx: &mut TestApp
 
     vcx.update(|_window, cx| {
         block.update(cx, |blk, cx| {
-            assert!(blk.math_edit_session.is_some());
-            assert!(blk.math_edit_inline_range.is_some());
+            assert!(blk.math_edit_session().is_some());
+            assert!(blk.math_edit_inline_range().is_some());
             let len = blk.math_source_text().len();
             assert!(blk.replace_math_source_text_in_range(
                 0..len,
@@ -308,9 +308,9 @@ fn inline_math_unclosed_latex_preserves_range_and_auto_recovers(cx: &mut TestApp
                 UndoCaptureKind::CoalescibleText,
                 cx,
             ));
-            assert!(blk.math_edit_session.is_none());
+            assert!(blk.math_edit_session().is_none());
             assert!(
-                blk.math_edit_inline_range.is_some(),
+                blk.math_edit_inline_range().is_some(),
                 "unclosed LaTeX must NOT clear math_edit_inline_range"
             );
 
@@ -324,7 +324,7 @@ fn inline_math_unclosed_latex_preserves_range_and_auto_recovers(cx: &mut TestApp
                 cx,
             ));
             assert!(
-                blk.math_edit_session.is_some(),
+                blk.math_edit_session().is_some(),
                 "closing LaTeX braces must auto-recover 2D session"
             );
 

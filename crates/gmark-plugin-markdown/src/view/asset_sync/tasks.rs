@@ -395,22 +395,22 @@ pub(super) fn apply_outcome_to_entity(
                     Some(*preview_key),
                 );
                 let mut changed = false;
-                if block.math_preview_key != Some(*preview_key) {
-                    block.math_preview_key = Some(*preview_key);
+                if block.math_state_mut().preview_key != Some(*preview_key) {
+                    block.math_state_mut().preview_key = Some(*preview_key);
                     changed = true;
                 }
                 if let Some(rendered) = cached_render
-                    && block.last_successful_math_render.as_ref() != Some(&rendered)
+                    && block.math_state_mut().last_successful_render.as_ref() != Some(&rendered)
                 {
-                    block.last_successful_math_render = Some(rendered);
+                    block.math_state_mut().last_successful_render = Some(rendered);
                     changed = true;
                 }
-                if block.math_render_error != error {
-                    block.math_render_error = error;
+                if block.math_state_mut().render_error != error {
+                    block.math_state_mut().render_error = error;
                     changed = true;
                 }
-                if block.math_preview_task.is_some() {
-                    block.math_preview_task = None;
+                if block.math_state_mut().preview_task.is_some() {
+                    block.math_state_mut().preview_task = None;
                     changed = true;
                 }
                 if changed {
@@ -596,15 +596,15 @@ pub(super) fn clear_target_state(
                 ResourceTargetId::new(*block.record.id.as_bytes(), 0),
                 Some(*preview_key),
             );
-            let changed = block.math_preview_key == Some(*preview_key)
-                && (block.last_successful_math_render.is_some()
-                    || block.math_render_error.is_some());
+            let changed = block.math_state_mut().preview_key == Some(*preview_key)
+                && (block.math_state_mut().last_successful_render.is_some()
+                    || block.math_state_mut().render_error.is_some());
             // 保留当前键而只释放渲染结果：离屏块仍可能被基础渲染树挂载，
             // 键为空会把生成任务重新推回 Block 内部，绕过统一调度。
-            block.math_preview_key = Some(*preview_key);
-            block.last_successful_math_render = None;
-            block.math_render_error = None;
-            block.math_preview_task = None;
+            block.math_state_mut().preview_key = Some(*preview_key);
+            block.math_state_mut().last_successful_render = None;
+            block.math_state_mut().render_error = None;
+            block.math_state_mut().preview_task = None;
             if changed {
                 cx.notify();
             }

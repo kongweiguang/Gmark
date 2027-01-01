@@ -129,11 +129,11 @@ fn unfocused_paragraph_click_inline_math_opens_dual_mode_panel(cx: &mut TestAppC
     vcx.read(|cx| {
         let blk = para_block.read(cx);
         assert!(
-            blk.math_edit_inline_range.is_some(),
+            blk.math_edit_inline_range().is_some(),
             "clicking inline math in unfocused paragraph must enter inline math edit"
         );
         assert!(
-            blk.math_edit_session.is_some(),
+            blk.math_edit_session().is_some(),
             "valid inline math $E = mc^2$ must open structured 2D math session"
         );
         assert_eq!(blk.math_source_text(), "E = mc^2");

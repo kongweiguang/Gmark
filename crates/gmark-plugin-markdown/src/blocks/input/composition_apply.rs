@@ -150,8 +150,9 @@ impl Block {
                 let text = self.code_language_text().to_owned();
                 let len = text.len();
                 let range = Self::clamp_ime_range(&text, selection.range.clone());
-                self.code_language_selected_range = range.start.min(len)..range.end.min(len);
-                self.code_language_selection_reversed = selection.reversed;
+                self.code_state_mut().language_selected_range =
+                    range.start.min(len)..range.end.min(len);
+                self.code_state_mut().language_selection_reversed = selection.reversed;
             }
             BlockImeCompositionOwner::MathSource => {
                 self.set_math_source_selection(selection.range.clone(), selection.reversed);
@@ -165,9 +166,9 @@ impl Block {
     /// Clears compatibility mark fields so legacy commands cannot mistake preedit for source text.
     pub(super) fn clear_ime_marked_ranges(&mut self) {
         self.marked_range = None;
-        self.code_language_marked_range = None;
-        self.math_source_marked_range = None;
-        self.math_marked_range = None;
+        self.code_state_mut().language_marked_range = None;
+        self.math_state_mut().source_marked_range = None;
+        self.math_state_mut().marked_range = None;
     }
 
     /// Applies the final confirmed text through the ordinary transactional mutation for its owner.

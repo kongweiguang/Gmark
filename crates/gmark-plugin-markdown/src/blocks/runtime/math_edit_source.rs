@@ -38,7 +38,7 @@ impl Block {
         let start = range.start.min(editable_len);
         let end = range.end.min(editable_len).max(start);
         let local = editable.start.saturating_add(start)..editable.start.saturating_add(end);
-        if let Some(inline) = self.math_edit_inline_range.as_ref() {
+        if let Some(inline) = self.math_state().and_then(|m| m.edit_inline_range.as_ref()) {
             return Some(
                 inline.start.saturating_add(local.start)..inline.start.saturating_add(local.end),
             );
@@ -73,22 +73,21 @@ impl Block {
 
     pub fn math_source_selection(&self) -> (Range<usize>, bool) {
         let text_len = self.math_source_text().len();
-        let range = self.math_source_selected_range.clone();
+        let (range, reversed) = self.math_state().map_or((0..0, false), |m| {
+            (m.source_selected_range.clone(), m.source_selection_reversed)
+        });
         let start = range.start.min(text_len);
         let end = range.end.min(text_len);
-        (
-            start.min(end)..start.max(end),
-            self.math_source_selection_reversed,
-        )
+        (start.min(end)..start.max(end), reversed)
     }
 
     pub fn set_math_source_selection(&mut self, range: Range<usize>, reversed: bool) {
         let len = self.math_source_text().len();
         let start = range.start.min(len);
         let end = range.end.min(len);
-        self.math_source_selected_range = start.min(end)..start.max(end);
-        self.math_source_selection_reversed = reversed;
-        self.math_source_marked_range = None;
+        self.math_state_mut().source_selected_range = start.min(end)..start.max(end);
+        self.math_state_mut().source_selection_reversed = reversed;
+        self.math_state_mut().source_marked_range = None;
         self.cursor_blink_epoch = std::time::Instant::now();
     }
 
@@ -114,7 +113,7 @@ impl Block {
         let Some(global_range) = self.math_source_global_range(range.clone()) else {
             return false;
         };
-        let inline_range_before = self.math_edit_inline_range.clone();
+        let inline_range_before = self.math_state_mut().edit_inline_range.clone();
         self.prepare_undo_capture(undo_kind, cx);
         self.replace_text_in_visible_range(
             global_range,
@@ -125,7 +124,7 @@ impl Block {
         );
 
         if inline_range_before.is_some()
-            && let Some(active) = self.math_edit_inline_range.as_mut()
+            && let Some(active) = self.math_state_mut().edit_inline_range.as_mut()
         {
             let removed = range.end.saturating_sub(range.start);
             let inserted = sanitized.len();
@@ -152,22 +151,23 @@ impl Block {
                 let offset = range.start.saturating_add(sanitized.len());
                 offset..offset
             });
-        self.math_source_selected_range = {
+        self.math_state_mut().source_selected_range = {
             let len = next.len();
             selected.start.min(len)..selected.end.min(len)
         };
-        self.math_source_selection_reversed = false;
-        self.math_source_marked_range = mark_inserted_text
+        self.math_state_mut().source_selection_reversed = false;
+        self.math_state_mut().source_marked_range = mark_inserted_text
             .then_some(range.start..range.start.saturating_add(sanitized.len()))
             .filter(|range| !range.is_empty());
         // 若源码已修复闭合，自动恢复 2D 结构化会话；若暂未闭合则仅临时置空 2D 会话而不关闭面板。
         let updated_raw = self.current_math_raw();
-        if let Some(session) = self.math_edit_session.as_mut() {
+        let revision = self.document_revision;
+        if let Some(session) = self.math_state_mut().edit_session.as_mut() {
             if session
-                .reload_authoritative(&updated_raw, self.document_revision)
+                .reload_authoritative(&updated_raw, revision)
                 .is_err()
             {
-                self.math_edit_session = None;
+                self.math_state_mut().edit_session = None;
             }
         } else {
             self.try_recover_math_edit_session();
@@ -182,14 +182,14 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.math_source_focus_handle.focus(window, cx);
+        self.ensure_math_source_focus_handle(cx).focus(window, cx);
         let offset = self.math_source_index_for_point(event.position);
         if event.modifiers.shift {
-            self.math_source_drag_state = None;
+            self.math_state_mut().source_drag_state = None;
             self.select_math_source_to(offset);
         } else if event.click_count >= 3 {
             let len = self.math_source_text().len();
-            self.math_source_drag_state = Some(MultiClickDragState {
+            self.math_state_mut().source_drag_state = Some(MultiClickDragState {
                 anchor_unit: 0..len,
                 granularity: SelectionGranularity::Line,
             });
@@ -197,16 +197,16 @@ impl Block {
         } else if event.click_count == 2 {
             let text = self.math_source_text();
             let word = word_range_at(&text, offset);
-            self.math_source_drag_state = Some(MultiClickDragState {
+            self.math_state_mut().source_drag_state = Some(MultiClickDragState {
                 anchor_unit: word.clone(),
                 granularity: SelectionGranularity::Word,
             });
             self.set_math_source_selection(word, false);
         } else {
-            self.math_source_drag_state = None;
+            self.math_state_mut().source_drag_state = None;
             self.set_math_source_selection(offset..offset, false);
         }
-        self.math_source_is_selecting = true;
+        self.math_state_mut().source_is_selecting = true;
         cx.stop_propagation();
         cx.notify();
     }
@@ -217,8 +217,8 @@ impl Block {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.math_source_is_selecting = false;
-        self.math_source_drag_state = None;
+        self.math_state_mut().source_is_selecting = false;
+        self.math_state_mut().source_drag_state = None;
         cx.stop_propagation();
     }
 
@@ -230,9 +230,11 @@ impl Block {
     ) {
         // GPUI dispatches mouse_up_out during capture. Leave propagation intact
         // so the control under the pointer can still synthesize its click.
-        if self.math_source_is_selecting || self.math_source_drag_state.is_some() {
-            self.math_source_is_selecting = false;
-            self.math_source_drag_state = None;
+        if self.math_state_mut().source_is_selecting
+            || self.math_state_mut().source_drag_state.is_some()
+        {
+            self.math_state_mut().source_is_selecting = false;
+            self.math_state_mut().source_drag_state = None;
             cx.notify();
         }
     }
@@ -243,20 +245,20 @@ impl Block {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.math_source_is_selecting {
+        if !self.math_state_mut().source_is_selecting {
             return;
         }
         // A missed mouse-up must not leave later pointer movement extending the
         // selection. Only an active left-button drag changes the input range.
         if !event.dragging() {
-            self.math_source_is_selecting = false;
-            self.math_source_drag_state = None;
+            self.math_state_mut().source_is_selecting = false;
+            self.math_state_mut().source_drag_state = None;
             cx.notify();
             return;
         }
         cx.stop_propagation();
         let offset = self.math_source_index_for_point(event.position);
-        if let Some(drag) = self.math_source_drag_state.clone() {
+        if let Some(drag) = self.math_state_mut().source_drag_state.clone() {
             let text = self.math_source_text();
             let (range, reversed) =
                 extend_unit_selection(&text, drag.anchor_unit, offset, drag.granularity);
@@ -283,7 +285,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.math_source_focus_handle.is_focused(window) {
+        if !self.is_math_source_focused(window) {
             return;
         }
         let text = self.math_source_text();
@@ -315,7 +317,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.math_source_focus_handle.is_focused(window) {
+        if !self.is_math_source_focused(window) {
             return;
         }
         let text = self.math_source_text();
@@ -385,7 +387,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.math_source_focus_handle.is_focused(window) {
+        if !self.is_math_source_focused(window) {
             return;
         }
         let text = self.math_source_text();

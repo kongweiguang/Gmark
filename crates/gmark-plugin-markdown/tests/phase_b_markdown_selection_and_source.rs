@@ -447,16 +447,18 @@ fn rc3_and_rc4_mixed_inline_html_frontmatter_math_and_inputs_selection(cx: &mut 
 
     vcx.update(|window, cx| {
         code_block.update(cx, |blk, cx| {
-            let bounds = blk.code_language_last_bounds.expect("code language bounds");
+            let bounds = blk
+                .code_language_last_bounds()
+                .expect("code language bounds");
             let pt = point(bounds.left() + px(4.0), bounds.center().y);
             blk.on_code_language_mouse_down(&mouse_down_event(pt, 2), window, cx);
             assert_eq!(
-                &blk.code_language_text()[blk.code_language_selected_range.clone()],
+                &blk.code_language_text()[blk.code_language_selected_range()],
                 "rust"
             );
             blk.on_code_language_mouse_down(&mouse_down_event(pt, 3), window, cx);
             assert_eq!(
-                &blk.code_language_text()[blk.code_language_selected_range.clone()],
+                &blk.code_language_text()[blk.code_language_selected_range()],
                 "rust-lang"
             );
         });
@@ -469,13 +471,13 @@ fn rc3_and_rc4_mixed_inline_html_frontmatter_math_and_inputs_selection(cx: &mut 
             let src_len = blk.math_source_text().len();
             assert!(src_len > 0);
             let pt = blk
-                .math_source_last_bounds
+                .math_source_last_bounds()
                 .map(|b| point(b.left() + px(4.0), b.center().y))
                 .unwrap_or_else(|| point(px(10.0), px(10.0)));
             blk.on_math_source_mouse_down(&mouse_down_event(pt, 2), window, cx);
-            assert!(!blk.math_source_selected_range.is_empty());
+            assert!(!blk.math_source_selected_range().is_empty());
             blk.on_math_source_mouse_down(&mouse_down_event(pt, 3), window, cx);
-            assert_eq!(blk.math_source_selected_range, 0..src_len);
+            assert_eq!(blk.math_source_selected_range(), 0..src_len);
         });
     });
 }

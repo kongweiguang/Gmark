@@ -119,17 +119,18 @@ impl Block {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let preview = self.render_math_content(theme, cx);
-        let math_focus = self.math_structure_focus_handle.clone();
+        let math_focus = self.ensure_math_structure_focus_handle(cx);
         let wb = &theme.colors.workbench;
-        if let Some(session) = self.math_edit_session.as_ref() {
+        let scroll_handle = self.ensure_math_visual_scroll_handle();
+        if let Some(session) = self.math_state().and_then(|m| m.edit_session.as_ref()) {
             let projection =
                 gmark_math_edit::MathVisualProjection::from_document(session.document());
             if let Some(caret) = projection.caret_rect(session.editor().cursor()) {
                 let font_size = scaled_display_math_font_size(theme);
                 let padding = (font_size * 0.35).max(4.0);
-                let viewport_width = f32::from(self.math_visual_scroll_handle.bounds().size.width);
-                let maximum = f32::from(self.math_visual_scroll_handle.max_offset().x);
-                let current = f32::from(self.math_visual_scroll_handle.offset().x);
+                let viewport_width = f32::from(scroll_handle.bounds().size.width);
+                let maximum = f32::from(scroll_handle.max_offset().x);
+                let current = f32::from(scroll_handle.offset().x);
                 let next = math_caret_scroll_offset(
                     current,
                     maximum,
@@ -137,12 +138,11 @@ impl Block {
                     caret.x as f32 * font_size + padding,
                     caret.right() as f32 * font_size + padding,
                 );
-                let mut offset = self.math_visual_scroll_handle.offset();
+                let mut offset = scroll_handle.offset();
                 offset.x = px(next);
-                self.math_visual_scroll_handle.set_offset(offset);
+                scroll_handle.set_offset(offset);
             }
         }
-        let scroll_handle = self.math_visual_scroll_handle.clone();
         let surface = div()
             .id("math-visual-editor-surface")
             .debug_selector(|| "math-visual-editor-surface".to_owned())
@@ -191,7 +191,7 @@ impl Block {
     }
 
     pub(super) fn render_math_palette_overlay(
-        &self,
+        &mut self,
         theme: &Theme,
         viewport: Size<Pixels>,
         inline_stage: Option<AnyElement>,
@@ -202,26 +202,27 @@ impl Block {
             .last_bounds
             .unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), viewport));
         let panel_width = effective_math_palette_width(viewport);
+        let (palette_anchor_y, palette_offset) = self
+            .math_state()
+            .map(|m| (m.palette_anchor_y, m.palette_offset))
+            .unwrap_or((None, point(px(0.0), px(0.0))));
         let placement = math_palette_placement_for_mode(
             bounds,
-            self.math_palette_anchor_y,
+            palette_anchor_y,
             viewport,
             is_inline,
             point(px(0.0), px(0.0)),
         );
         let dragged_placement = math_palette_placement_for_mode(
             bounds,
-            self.math_palette_anchor_y,
+            palette_anchor_y,
             viewport,
             is_inline,
-            self.math_palette_offset,
+            palette_offset,
         );
         let base_left =
             f32::from(bounds.left()) + (f32::from(bounds.size.width) - panel_width) / 2.0;
-        let effective_offset = point(
-            px(dragged_placement.left - base_left),
-            self.math_palette_offset.y,
-        );
+        let effective_offset = point(px(dragged_placement.left - base_left), palette_offset.y);
         let toolbar = self.render_math_structure_toolbar(
             theme,
             panel_width,
@@ -263,7 +264,9 @@ impl Block {
         let d = &theme.dimensions;
         let t = &theme.typography;
         let ime_preview = self.math_ime_preview_session();
-        let visible_session = ime_preview.as_ref().or(self.math_edit_session.as_ref());
+        let visible_session = ime_preview
+            .as_ref()
+            .or_else(|| self.math_state().and_then(|m| m.edit_session.as_ref()));
         let ime_marked_selection = ime_preview
             .as_ref()
             .and_then(|preview| self.math_ime_marked_selection(preview));
@@ -298,9 +301,9 @@ impl Block {
         let font_size = scaled_display_math_font_size(theme);
         let key = preview_key(&raw, (format!("{text_color:?}"), font_size.to_bits()));
         let render_target = crate::assets::ResourceTargetId::new(*self.record.id.as_bytes(), 0);
-        if self.math_preview_key != Some(key) {
-            self.math_preview_key = Some(key);
-            self.math_render_error = None;
+        if self.math_state_mut().preview_key != Some(key) {
+            self.math_state_mut().preview_key = Some(key);
+            self.math_state_mut().render_error = None;
             let generation = crate::render::latex::issue_math_render_generation(render_target, key);
             if let Some(parsed) = parse_display_math_source(&raw)
                 && let Some(cached) = crate::render::latex::try_cached_display_math_svg(
@@ -309,11 +312,11 @@ impl Block {
             {
                 // Memory cache hit: update synchronously and drop any older in-flight task
                 // without waiting for the 32ms debounce or touching disk.
-                self.last_successful_math_render = Some(cached);
-                self.math_preview_task = None;
+                self.math_state_mut().last_successful_render = Some(cached);
+                self.math_state_mut().preview_task = None;
             } else {
                 let source = raw.clone();
-                self.math_preview_task = Some(cx.spawn(
+                self.math_state_mut().preview_task = Some(cx.spawn(
                     async move |this: WeakEntity<Block>, cx: &mut AsyncApp| {
                         cx.background_executor()
                             .timer(Duration::from_millis(32))
@@ -329,7 +332,7 @@ impl Block {
                             })
                             .await;
                         let _ = this.update(cx, |block, cx| {
-                            if block.math_preview_key != Some(key)
+                            if block.math_state_mut().preview_key != Some(key)
                                 || !crate::render::latex::is_math_render_generation_current(
                                     render_target,
                                     key,
@@ -338,13 +341,13 @@ impl Block {
                             {
                                 return;
                             }
-                            block.math_preview_task = None;
+                            block.math_state_mut().preview_task = None;
                             match result {
                                 Ok(rendered) => {
-                                    block.last_successful_math_render = Some(rendered);
-                                    block.math_render_error = None;
+                                    block.math_state_mut().last_successful_render = Some(rendered);
+                                    block.math_state_mut().render_error = None;
                                 }
-                                Err(error) => block.math_render_error = Some(error),
+                                Err(error) => block.math_state_mut().render_error = Some(error),
                             }
                             cx.notify();
                         });
@@ -355,8 +358,9 @@ impl Block {
 
         let weak = cx.entity().downgrade();
         match (
-            self.last_successful_math_render.as_ref(),
-            self.math_render_error.as_ref(),
+            self.math_state()
+                .and_then(|m| m.last_successful_render.as_ref()),
+            self.math_state().and_then(|m| m.render_error.as_ref()),
         ) {
             (Some(rendered), None) => editing_geometry
                 .as_ref()

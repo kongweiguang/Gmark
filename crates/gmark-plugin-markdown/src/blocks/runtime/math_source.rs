@@ -87,7 +87,7 @@ impl Element for MathSourceInputElement {
             .unwrap_or_else(|| input.math_source_text());
         let display_text: SharedString = compact_math_source_display_text(&text).into();
         debug_assert_eq!(display_text.len(), text.len());
-        let focused = input.math_source_focus_handle.is_focused(window);
+        let focused = input.is_math_source_focused(window);
         let style = window.text_style();
         let base_run = TextRun {
             len: display_text.len(),
@@ -205,13 +205,17 @@ impl Element for MathSourceInputElement {
         let (focus_handle, input_snapshot) = {
             let input = self.input.read(cx);
             (
-                input.math_source_focus_handle.clone(),
+                input
+                    .math_state()
+                    .and_then(|m| m.source_focus_handle.clone()),
                 input.input_paint_snapshot(crate::perf_bridge::InputPaintSurface::MathSource),
             )
         };
-        if focus_handle.is_focused(window) {
+        if let Some(ref focus_handle) = focus_handle
+            && focus_handle.is_focused(window)
+        {
             window.handle_input(
-                &focus_handle,
+                focus_handle,
                 ElementInputHandler::new(bounds, self.input.clone()),
                 cx,
             );
@@ -239,17 +243,20 @@ impl Element for MathSourceInputElement {
         {
             trace.record_gpui_text_paint();
         }
-        if focus_handle.is_focused(window)
+        if focus_handle
+            .as_ref()
+            .is_some_and(|handle| handle.is_focused(window))
             && let Some(cursor) = prepaint.cursor.take()
         {
             window.paint_quad(cursor);
         }
 
         self.input.update(cx, |input, _cx| {
-            input.math_source_last_layout = layout;
+            input.math_state_mut().source_last_layout = layout;
             // Store the shaped line's scrolled origin for pointer hit testing and
             // IME candidate positioning; the element hitbox remains `bounds`.
-            input.math_source_last_bounds = Some(Bounds::new(prepaint.line_origin, bounds.size));
+            input.math_state_mut().source_last_bounds =
+                Some(Bounds::new(prepaint.line_origin, bounds.size));
         });
     }
 }
@@ -263,7 +270,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.math_source_focus_handle.is_focused(window) {
+        if !self.is_math_source_focused(window) {
             return;
         }
         let modifiers = event.keystroke.modifiers;
@@ -300,7 +307,7 @@ impl Block {
     }
 
     fn move_math_source_to_edge(&mut self, end: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.math_source_focus_handle.is_focused(window) {
+        if !self.is_math_source_focused(window) {
             return;
         }
         let offset = if end {
@@ -319,7 +326,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.math_source_focus_handle.is_focused(window) {
+        if !self.is_math_source_focused(window) {
             return;
         }
         self.set_math_source_selection(0..self.math_source_text().len(), false);
@@ -333,7 +340,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.math_source_focus_handle.is_focused(window) {
+        if !self.is_math_source_focused(window) {
             return;
         }
         let (range, _) = self.math_source_selection();
@@ -351,7 +358,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.math_source_focus_handle.is_focused(window) {
+        if !self.is_math_source_focused(window) {
             return;
         }
         if self.is_read_only() {
@@ -427,7 +434,7 @@ impl Block {
     }
 
     pub(crate) fn replay_math_source_cut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.math_source_focus_handle.is_focused(window) && !self.has_ime_composition() {
+        if self.is_math_source_focused(window) && !self.has_ime_composition() {
             self.cut_math_source_selection(cx);
         }
     }
@@ -438,7 +445,7 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.math_source_focus_handle.is_focused(window) {
+        if !self.is_math_source_focused(window) {
             return;
         }
         if self.is_read_only() {
@@ -478,16 +485,19 @@ impl Block {
     }
 
     pub(crate) fn replay_math_source_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.math_source_focus_handle.is_focused(window) && !self.has_ime_composition() {
+        if self.is_math_source_focused(window) && !self.has_ime_composition() {
             self.paste_math_source_from_clipboard(cx);
         }
     }
 
     pub fn math_source_index_for_point(&self, pt: Point<Pixels>) -> usize {
-        let Some(bounds) = self.math_source_last_bounds else {
+        let Some(math) = self.math_state() else {
             return self.math_source_text().len();
         };
-        let Some(line) = self.math_source_last_layout.as_ref() else {
+        let Some(bounds) = math.source_last_bounds else {
+            return self.math_source_text().len();
+        };
+        let Some(line) = math.source_last_layout.as_ref() else {
             return self.math_source_text().len();
         };
         let text = self.math_source_text();

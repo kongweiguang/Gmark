@@ -346,8 +346,8 @@ fn math_block_escape_and_done_blur_without_reentering_while_inline_math_refocuse
     vcx.run_until_parked();
     vcx.update(|window, cx| {
         let blk = math_block.read(cx);
-        assert!(blk.math_edit_session.is_some());
-        assert!(blk.math_structure_focus_handle.is_focused(window));
+        assert!(blk.math_edit_session().is_some());
+        assert!(blk.is_math_structure_focused(window));
         math_block.update(cx, |blk, cx| {
             blk.on_math_structure_key_down(&escape_event, window, cx);
         });
@@ -356,12 +356,12 @@ fn math_block_escape_and_done_blur_without_reentering_while_inline_math_refocuse
     vcx.update(|window, cx| {
         let blk = math_block.read(cx);
         assert!(
-            blk.math_edit_session.is_none(),
+            blk.math_edit_session().is_none(),
             "MathBlock must stay exited after Escape from 2D structure view"
         );
         assert!(!blk.focus_handle.is_focused(window));
-        assert!(!blk.math_structure_focus_handle.is_focused(window));
-        assert!(!blk.math_source_focus_handle.is_focused(window));
+        assert!(!blk.is_math_structure_focused(window));
+        assert!(!blk.is_math_source_focused(window));
     });
 
     // 2) MathBlock 在源码框按 Escape 后同样不重入编辑态。
@@ -371,7 +371,10 @@ fn math_block_escape_and_done_blur_without_reentering_while_inline_math_refocuse
     });
     vcx.run_until_parked();
     vcx.update(|window, cx| {
-        let focus = math_block.read(cx).math_source_focus_handle.clone();
+        let focus = math_block
+            .read(cx)
+            .math_source_focus_handle()
+            .expect("math source focus handle");
         focus.focus(window, cx);
     });
     vcx.run_until_parked();
@@ -384,7 +387,7 @@ fn math_block_escape_and_done_blur_without_reentering_while_inline_math_refocuse
     vcx.update(|window, cx| {
         let blk = math_block.read(cx);
         assert!(
-            blk.math_edit_session.is_none(),
+            blk.math_edit_session().is_none(),
             "MathBlock must stay exited after Escape from source editor"
         );
         assert!(!blk.focus_handle.is_focused(window));
@@ -397,7 +400,7 @@ fn math_block_escape_and_done_blur_without_reentering_while_inline_math_refocuse
     });
     vcx.run_until_parked();
     vcx.update(|window, cx| {
-        assert!(math_block.read(cx).math_edit_session.is_some());
+        assert!(math_block.read(cx).math_edit_session().is_some());
         math_block.update(cx, |blk, cx| {
             blk.exit_math_edit(window, cx);
         });
@@ -406,7 +409,7 @@ fn math_block_escape_and_done_blur_without_reentering_while_inline_math_refocuse
     vcx.update(|window, cx| {
         let blk = math_block.read(cx);
         assert!(
-            blk.math_edit_session.is_none(),
+            blk.math_edit_session().is_none(),
             "MathBlock must stay exited after Done/Close button"
         );
         assert!(!blk.focus_handle.is_focused(window));
@@ -420,7 +423,7 @@ fn math_block_escape_and_done_blur_without_reentering_while_inline_math_refocuse
     });
     vcx.run_until_parked();
     vcx.update(|window, cx| {
-        assert!(inline_block.read(cx).math_edit_session.is_some());
+        assert!(inline_block.read(cx).math_edit_session().is_some());
         inline_block.update(cx, |blk, cx| {
             blk.exit_math_edit(window, cx);
         });
@@ -428,8 +431,8 @@ fn math_block_escape_and_done_blur_without_reentering_while_inline_math_refocuse
     vcx.run_until_parked();
     vcx.update(|window, cx| {
         let blk = inline_block.read(cx);
-        assert!(blk.math_edit_session.is_none());
-        assert!(blk.math_edit_inline_range.is_none());
+        assert!(blk.math_edit_session().is_none());
+        assert!(blk.math_edit_inline_range().is_none());
         assert!(
             blk.focus_handle.is_focused(window),
             "inline math exit must refocus owning Paragraph block"

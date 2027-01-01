@@ -65,8 +65,9 @@ impl Block {
                 self.pointer_selection = None;
             }
             BlockImeInteraction::MathPaletteCommand(command) => {
-                if !self.is_read_only() && self.math_edit_session.is_some() {
-                    self.math_structure_focus_handle.focus(window, cx);
+                if !self.is_read_only() && self.math_state_mut().edit_session.is_some() {
+                    self.ensure_math_structure_focus_handle(cx)
+                        .focus(window, cx);
                     self.execute_math_palette_command(command, cx);
                 }
             }

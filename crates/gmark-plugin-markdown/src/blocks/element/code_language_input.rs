@@ -104,9 +104,11 @@ impl Element for CodeLanguageInputElement {
             strikethrough: None,
         };
 
-        let marked_range = input
-            .ime_marked_range(&owner)
-            .or_else(|| input.code_language_marked_range.clone());
+        let marked_range = input.ime_marked_range(&owner).or_else(|| {
+            input
+                .code_state()
+                .and_then(|c| c.language_marked_range.clone())
+        });
         let runs = if let Some(marked_range) = marked_range.as_ref().filter(|_| !is_placeholder) {
             vec![
                 TextRun {
@@ -143,7 +145,11 @@ impl Element for CodeLanguageInputElement {
         let selected_range = ime_selection
             .as_ref()
             .map(|(range, _)| range.clone())
-            .unwrap_or_else(|| input.code_language_selected_range.clone());
+            .unwrap_or_else(|| {
+                input
+                    .code_state()
+                    .map_or(0..0, |c| c.language_selected_range.clone())
+            });
         let selection = if focused && !selected_range.is_empty() {
             let start = line.x_for_index(selected_range.start);
             let end = line.x_for_index(selected_range.end);
@@ -207,7 +213,9 @@ impl Element for CodeLanguageInputElement {
         let (focus_handle, input_snapshot) = {
             let input = self.input.read(cx);
             (
-                input.code_language_focus_handle.clone(),
+                input
+                    .code_state()
+                    .and_then(|c| c.language_focus_handle.clone()),
                 input.input_paint_snapshot(crate::perf_bridge::InputPaintSurface::CodeLanguage),
             )
         };
@@ -255,8 +263,8 @@ impl Element for CodeLanguageInputElement {
         }
 
         self.input.update(cx, |input, _cx| {
-            input.code_language_last_layout = Some(line);
-            input.code_language_last_bounds = Some(bounds);
+            input.code_state_mut().language_last_layout = Some(line);
+            input.code_state_mut().language_last_bounds = Some(bounds);
         });
     }
 }
