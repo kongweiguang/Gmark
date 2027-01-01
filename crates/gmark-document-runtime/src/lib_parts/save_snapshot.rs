@@ -393,6 +393,8 @@ fn write_raw_snapshot(
     Ok(())
 }
 
+/// 流式写出 Resident 快照；以 `TextEncoding` 为唯一 BOM 权威，先剥离快照开头的
+/// UTF-8 BOM（`\u{feff}`），再按目标编码写出一次 BOM，与 `ResidentDocument::encoded_bytes` 保持一致。
 fn write_resident_snapshot(
     snapshot: &dyn DocumentSnapshot,
     format: &SourceFormatSnapshot,
@@ -400,6 +402,7 @@ fn write_resident_snapshot(
     output: &mut dyn Write,
     cancellation: &SearchCancellation,
 ) -> Result<(), PagedDocumentError> {
+    let mut at_leading_bom = true;
     match encoding {
         TextEncoding::Utf8 { bom } => {
             if *bom {
@@ -411,7 +414,11 @@ fn write_resident_snapshot(
                     })?;
             }
             let mut ending_index = 0usize;
-            stream_snapshot_utf8(snapshot, cancellation, |text, _| {
+            stream_snapshot_utf8(snapshot, cancellation, |text, last| {
+                let Some(text) = strip_leading_bom_from_chunk(text, &mut at_leading_bom, last)
+                else {
+                    return Ok(());
+                };
                 let transformed = restore_endings(text, format, &mut ending_index);
                 output
                     .write_all(transformed.as_bytes())
@@ -435,7 +442,11 @@ fn write_resident_snapshot(
                 })?;
             let little_endian = matches!(encoding, TextEncoding::Utf16Le);
             let mut ending_index = 0usize;
-            stream_snapshot_utf8(snapshot, cancellation, |text, _| {
+            stream_snapshot_utf8(snapshot, cancellation, |text, last| {
+                let Some(text) = strip_leading_bom_from_chunk(text, &mut at_leading_bom, last)
+                else {
+                    return Ok(());
+                };
                 let transformed = restore_endings(text, format, &mut ending_index);
                 write_utf16_snapshot(output, &transformed, little_endian)
             })?;
@@ -450,12 +461,35 @@ fn write_resident_snapshot(
             };
             let mut ending_index = 0usize;
             stream_snapshot_utf8(snapshot, cancellation, |text, last| {
+                let Some(text) = strip_leading_bom_from_chunk(text, &mut at_leading_bom, last)
+                else {
+                    return Ok(());
+                };
                 let transformed = restore_endings(text, format, &mut ending_index);
                 writer.encode(&transformed, last)
             })?;
         }
     }
     Ok(())
+}
+
+/// 跨分块剥离流首的前导 `\u{feff}`，保留正文内部出现的字符；
+/// 在最后一块仍为空时返回 `Some("")` 以便 Legacy 编码器完成 flush。
+fn strip_leading_bom_from_chunk<'a>(
+    text: &'a str,
+    at_leading_bom: &mut bool,
+    last: bool,
+) -> Option<&'a str> {
+    if !*at_leading_bom {
+        return Some(text);
+    }
+    let trimmed = text.trim_start_matches('\u{feff}');
+    if !trimmed.is_empty() || last {
+        *at_leading_bom = false;
+        Some(trimmed)
+    } else {
+        None
+    }
 }
 
 fn write_utf16_snapshot(

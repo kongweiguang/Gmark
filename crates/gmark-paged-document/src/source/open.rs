@@ -96,6 +96,7 @@ impl FileSource {
             path,
             file: Arc::new(file),
             opened_len: len,
+            base_offset: 0,
             opened_identity,
             opened_version,
             page_hashes,

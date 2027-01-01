@@ -88,7 +88,7 @@ pub fn search_file_source(
     cancellation: &SearchCancellation,
 ) -> Result<Vec<SearchMatch>, PagedDocumentError> {
     let identity = source.identity()?;
-    let len = identity.len;
+    let len = source.logical_len();
     let document = PieceDocument {
         source: Some(source.clone()),
         base_identity: identity,
@@ -304,11 +304,11 @@ impl PieceTree {
             .root
             .last()
             .zip(first.as_ref())
-            .is_some_and(|(last, first)| {
+            .filter(|(last, first)| {
                 last.source == first.source && last.range.end == first.range.start
-            });
-        if should_merge {
-            let first = first.expect("non-empty tree has a first piece");
+            })
+            .map(|(_, first)| first.clone());
+        if let Some(first) = should_merge {
             self.root.update_last(
                 |last| {
                     last.range.end = first.range.end;
@@ -494,14 +494,15 @@ impl<'a> PieceCursor<'a> {
 
 impl PieceDocument {
     pub fn open(source: FileSource, index: LineIndex) -> Result<Self, PagedDocumentError> {
-        let len = source.identity()?.len;
+        let base_identity = source.identity()?;
+        let len = source.logical_len();
         let pieces = PieceTree::from_iter((len > 0).then_some(Piece {
             source: PieceSource::Base,
             range: 0..len,
             newlines: index.newline_count(),
         }));
         Ok(Self {
-            base_identity: source.identity()?,
+            base_identity,
             base_index: index,
             source: Some(source),
             pieces,
@@ -540,10 +541,14 @@ impl PieceDocument {
         if let Some((persisted, persisted_len)) = &self.persisted_pieces {
             return self.len == *persisted_len && self.pieces.same_as(persisted);
         }
-        if self.base_identity.len == 0 {
+        let base_len = self
+            .source
+            .as_ref()
+            .map_or(self.base_identity.len, FileSource::logical_len);
+        if base_len == 0 {
             return self.len == 0 && self.pieces.is_empty();
         }
-        self.len == self.base_identity.len
+        self.len == base_len
             && self.pieces.piece_count() == 1
             && matches!(
                 self.pieces.first(),
@@ -552,7 +557,7 @@ impl PieceDocument {
                     source: PieceSource::Base,
                     range,
                     ..
-                }) if range.start == 0 && range.end == self.base_identity.len
+                }) if range.start == 0 && range.end == base_len
             )
     }
 
@@ -573,20 +578,43 @@ impl PieceDocument {
         self.base_index.clone()
     }
 
+    /// 按 `Dimensions<Bytes, Newlines>` 一次下探定位目标 piece（O(log P)），
+    /// 只在该单个 piece 内部统计 `offset` 之前的换行数，避免二分 × 磁盘行页查找的数百倍抖动。
     pub fn line_for_offset(&self, offset: u64) -> Option<u64> {
         if offset > self.len {
             return None;
         }
-        let mut low = 0u64;
-        let mut high = self.line_count();
-        while low < high {
-            let middle = low + (high - low) / 2;
-            match self.logical_newline_offset(middle) {
-                Some(newline) if newline <= offset => low = middle + 1,
-                _ => high = middle,
-            }
+        let max_line = self.line_count().saturating_sub(1);
+        if max_line == 0 || offset == 0 {
+            return Some(0);
         }
-        Some(low.min(self.line_count().saturating_sub(1)))
+        if offset == self.len {
+            return Some(max_line);
+        }
+        let mut cursor = self.pieces.root.cursor::<Dimensions<Bytes, Newlines>>(());
+        cursor.seek(&Bytes(offset), Bias::Right);
+        let newlines_before = cursor.start().1.0;
+        let within_piece = if let Some(piece) = cursor.item() {
+            let logical_start = cursor.start().0.0;
+            let relative = offset.saturating_sub(logical_start);
+            if relative == 0 {
+                0
+            } else {
+                let source_end = piece.range.start.saturating_add(relative);
+                match piece.source {
+                    PieceSource::Base => self
+                        .base_index
+                        .newline_count_in(piece.range.start..source_end),
+                    PieceSource::Add => {
+                        let bytes = self.additions.read(piece.range.start..source_end).ok()?;
+                        memchr::memchr_iter(b'\n', &bytes).count() as u64
+                    }
+                }
+            }
+        } else {
+            0
+        };
+        Some(newlines_before.saturating_add(within_piece).min(max_line))
     }
 
     /// 追加必须验证完整旧前缀；无索引摘要时保守标为修改，避免抽样漏判。

@@ -219,3 +219,56 @@ fn external_auto_merge_is_single_undo_and_keeps_disk_baseline() -> TestResult {
     assert_eq!(controller.external_conflict_reason(), None);
     Ok(())
 }
+
+#[test]
+fn adopt_external_baseline_identity_and_digest_updates_atomically() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("atomic_adopt.md");
+    fs::write(&path, "alpha\n")?;
+    let session = make_session(&path, "alpha\n")?;
+    let old_identity = session.file_identity.clone();
+    let old_digest = session.baseline_digest();
+    let handle = DocumentHandle::new(DocumentController::new(DocumentId::new(), session));
+
+    fs::write(&path, "alpha\r\n")?;
+    let new_paged = FileSource::open(&path)
+        .and_then(|source| source.identity())
+        .map_err(|error| test_error(error.to_string()))?;
+    let new_digest = gmark_paged_document::file_content_digest(&path)
+        .map_err(|error| test_error(error.to_string()))?;
+
+    // Stale revision must update neither identity nor digest.
+    let stale_result = handle.adopt_external_baseline_identity_and_digest(
+        DocumentRevision(99),
+        old_identity.clone(),
+        new_paged.clone(),
+        Some(new_digest),
+    );
+    assert!(stale_result.is_err());
+    {
+        let controller = handle
+            .lock()
+            .map_err(|error| test_error(error.to_string()))?;
+        assert_eq!(controller.session().file_identity, old_identity);
+        assert_eq!(controller.session().baseline_digest(), old_digest);
+    }
+
+    // Matching baseline updates both identity and digest under a single lock acquisition.
+    handle
+        .adopt_external_baseline_identity_and_digest(
+            DocumentRevision(0),
+            old_identity,
+            new_paged.clone(),
+            Some(new_digest),
+        )
+        .map_err(|error| test_error(error.to_string()))?;
+    let controller = handle
+        .lock()
+        .map_err(|error| test_error(error.to_string()))?;
+    assert_eq!(
+        controller.session().file_identity,
+        FileIdentity::from(&new_paged)
+    );
+    assert_eq!(controller.session().baseline_digest(), Some(new_digest));
+    Ok(())
+}

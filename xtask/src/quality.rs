@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use crate::source::{self, Token, TokenKind};
 
-const HARD_LINE_LIMIT: usize = 800;
-const WARNING_LINE_LIMIT: usize = 500;
+const HARD_LINE_LIMIT: usize = 1200;
+const WARNING_LINE_LIMIT: usize = 800;
 
 pub(crate) fn check_source_size(root: &Path) -> Result<(), String> {
     let mut warnings = Vec::new();

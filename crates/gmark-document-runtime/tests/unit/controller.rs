@@ -745,3 +745,93 @@ mod registry;
 
 #[path = "controller_parts/typing.rs"]
 mod typing;
+
+#[test]
+fn undo_transactions_are_bounded_to_backend_history_limit() {
+    let mut controller = DocumentController::new(DocumentId::new(), session());
+    let view = DocumentViewInstanceId::new();
+    controller.register_view(view);
+    for index in 0..1_200_u64 {
+        let tx_id = controller.next_transaction_id();
+        controller
+            .dispatch(DocumentCommand::ApplyTransaction {
+                view_id: view,
+                transaction_id: tx_id,
+                transaction: Transaction::new(
+                    DocumentRevision(index),
+                    vec![SourceEdit::new(0..0, "a")],
+                ),
+                selection_before: SourceSelection::default(),
+                selection_after: SourceSelection::collapsed(
+                    1,
+                    gmark_document_core::SourceAffinity::After,
+                ),
+            })
+            .unwrap_or_else(|error| panic!("edit {index}: {error}"));
+    }
+    assert_eq!(controller.undo_transactions.len(), MAX_UNDO_TRANSACTIONS);
+    assert_eq!(controller.undo_transactions.len(), 1_024);
+}
+
+#[test]
+fn failed_apply_external_auto_merge_leaves_controller_untouched() {
+    let dir = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+    let path = dir.path().join("auto_merge_fail.txt");
+    fs::write(&path, "one").unwrap_or_else(|error| panic!("write fixture: {error}"));
+    let paged_identity = FileSource::open(&path)
+        .and_then(|source| source.identity())
+        .unwrap_or_else(|error| panic!("paged identity: {error}"));
+    let identity = FileIdentity::from(&paged_identity);
+    let profile = DocumentProfile {
+        len: 3,
+        format: DocumentFormat::PlainText,
+        encoding: TextEncoding::Utf8 { bom: false },
+        estimated_lines: 1,
+        estimated_structural_units: 0,
+    };
+    let doc_session = DocumentSession::new(
+        profile.clone(),
+        DocumentStore::Resident(Box::new(ResidentDocument::new(
+            "one",
+            profile.encoding.clone(),
+            paged_identity.clone(),
+        ))),
+        LoadingPolicy::default().resolve(&profile),
+        identity,
+    )
+    .unwrap_or_else(|error| panic!("session: {error}"));
+
+    let mut controller = DocumentController::new(DocumentId::new(), doc_session);
+    let view = DocumentViewInstanceId::new();
+    controller.register_view(view);
+    let initial_selection =
+        SourceSelection::collapsed(1, gmark_document_core::SourceAffinity::After);
+    controller.set_view_selection(view, initial_selection);
+    let revision_before = DocumentRevision(controller.session().revision());
+    let identity_before = controller.session().file_identity.clone();
+    let undo_len_before = controller.undo_transactions.len();
+    let events_len_before = controller.events.len();
+    let backup_before = controller.external_merge_backup.is_some();
+    let digest = gmark_paged_document::digest_bytes(b"one");
+
+    // Empty merge diff must fail without mutating session, views, backup, or undo state.
+    let result = controller.apply_external_auto_merge(
+        revision_before,
+        &identity_before,
+        paged_identity,
+        "one".to_owned(),
+        digest,
+        "one".to_owned(),
+    );
+    assert!(result.is_err());
+    assert_eq!(
+        DocumentRevision(controller.session().revision()),
+        revision_before
+    );
+    assert_eq!(controller.session().file_identity, identity_before);
+    assert!(!controller.session().dirty);
+    assert_eq!(controller.view_selection(view), Some(initial_selection));
+    assert_eq!(controller.undo_transactions.len(), undo_len_before);
+    assert_eq!(controller.events.len(), events_len_before);
+    assert_eq!(controller.external_merge_backup.is_some(), backup_before);
+}

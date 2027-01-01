@@ -17,7 +17,7 @@ const SCAN_BLOCK_BYTES: usize = 8 * 1024 * 1024;
 const LINES_PER_PAGE: usize = 4_096;
 const MAX_PAGE_SOURCE_BYTES: u64 = 4 * 1024 * 1024;
 const SIDECAR_MAGIC: &[u8; 8] = b"GMKLINE\0";
-const SIDECAR_VERSION: u32 = 5;
+const SIDECAR_VERSION: u32 = 6;
 const MAX_SIDECAR_BYTES: u64 = 128 * 1024 * 1024;
 const SIDECAR_CACHE_BUDGET_BYTES: u64 = 512 * 1024 * 1024;
 const DISK_PAGE_CACHE_COUNT: usize = 16;
@@ -126,8 +126,7 @@ impl Default for DiskPageCache {
 
 impl DiskPageCache {
     fn with_capacity(capacity: usize) -> Self {
-        let capacity =
-            NonZeroUsize::new(capacity).expect("disk page cache capacity must be non-zero");
+        let capacity = NonZeroUsize::new(capacity).unwrap_or(NonZeroUsize::MIN);
         Self {
             pages: LruCache::new(capacity),
         }
@@ -150,6 +149,8 @@ impl DiskPageCache {
 struct DiskLinePages {
     file: Mutex<DiskPageFile>,
     first_lines: Vec<u64>,
+    /// 与 `first_lines` 对齐缓存每页起始字节偏移，使偏移到行号只需 1 次磁盘页读取。
+    first_offsets: Vec<u64>,
     record_offsets: Vec<u64>,
     cache: Mutex<DiskPageCache>,
 }
@@ -315,6 +316,24 @@ impl LinePages {
                     base.first_line(index)
                 } else {
                     tail.first_line(index - *base_pages)
+                }
+            }
+        }
+    }
+
+    fn first_offset(&self, index: usize) -> Option<u64> {
+        match self {
+            Self::Memory(pages) => pages.get(index).map(|page| page.first_offset),
+            Self::Disk(pages) => pages.first_offsets.get(index).copied(),
+            Self::Layered {
+                base,
+                base_pages,
+                tail,
+            } => {
+                if index < *base_pages {
+                    base.first_offset(index)
+                } else {
+                    tail.first_offset(index - *base_pages)
                 }
             }
         }
@@ -646,21 +665,35 @@ impl LineIndex {
         self.line_range(index).map(|range| range.end)
     }
 
+    /// 先按缓存的每页 `first_offset` 二分定位唯一目标页，再在页内二分查找换行结束偏移。
     fn first_newline_after(&self, offset: u64) -> u64 {
-        let mut low = 0u64;
-        let mut high = self.newline_count();
+        let newline_count = self.newline_count();
+        if newline_count == 0 || self.pages.len() == 0 {
+            return 0;
+        }
+        let mut low = 0usize;
+        let mut high = self.pages.len();
         while low < high {
             let middle = low + (high - low) / 2;
             if self
-                .newline_offset(middle)
-                .is_some_and(|value| value <= offset)
+                .pages
+                .first_offset(middle)
+                .is_some_and(|first| first <= offset)
             {
                 low = middle + 1;
             } else {
                 high = middle;
             }
         }
-        low
+        let page_index = low.saturating_sub(1);
+        let Some(page) = self.pages.page(page_index) else {
+            return 0;
+        };
+        let Some(ends) = page.decoded_ends() else {
+            return 0;
+        };
+        let within = ends.partition_point(|&end| end <= offset) as u64;
+        page.first_line.saturating_add(within).min(newline_count)
     }
 
     /// 校验缓存结构与源文件完整摘要后才复用磁盘索引。
@@ -700,13 +733,14 @@ impl LineIndex {
             source,
         })?;
         let identity = source.identity()?;
+        let change_marker = source.current_change_marker();
         let digest = source.cache_content_digest(cancellation)?;
         let encoded_bytes = (0..self.pages.len()).try_fold(0u64, |total, page| {
             total.checked_add(self.pages.encoded_len(page)? as u64)
         });
         let estimated_len = encoded_bytes
             .and_then(|bytes| bytes.checked_add(self.pages.len() as u64 * 24))
-            .and_then(|bytes| bytes.checked_add(105));
+            .and_then(|bytes| bytes.checked_add(130));
         if estimated_len.is_none_or(|len| len > MAX_SIDECAR_BYTES) {
             return Ok(());
         }
@@ -731,9 +765,20 @@ impl LineIndex {
             write_all(&mut writer, SIDECAR_MAGIC, &temporary_path)?;
             write_u32(&mut writer, SIDECAR_VERSION, &temporary_path)?;
             write_u64(&mut writer, identity.len, &temporary_path)?;
+            write_u64(&mut writer, source.base_offset(), &temporary_path)?;
             write_u128(
                 &mut writer,
                 identity.modified_nanos.unwrap_or_default(),
+                &temporary_path,
+            )?;
+            write_u8(
+                &mut writer,
+                u8::from(change_marker.is_some()),
+                &temporary_path,
+            )?;
+            write_u128(
+                &mut writer,
+                change_marker.unwrap_or_default() as u128,
                 &temporary_path,
             )?;
             write_u8(&mut writer, u8::from(os_file_id.is_some()), &temporary_path)?;
@@ -784,6 +829,7 @@ impl LineIndex {
 }
 #[path = "index_parts/sidecar.rs"]
 mod sidecar;
+pub(crate) use sidecar::StableHasher;
 use sidecar::{
     ChecksummedWriter, LineIndexBuilder, PageSpool, cleanup_sidecar_cache, decode_varint,
     parse_sidecar_stream, read_u32, read_u64, sidecar_path, stable_hash, write_all, write_u8,

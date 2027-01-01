@@ -368,10 +368,13 @@ impl SourceDocument {
     }
 
     /// 使用调用方已物化的当前规范化源码生成保存字节，避免长文档重复复制 Rope。
+    ///
+    /// 必须校验字节内容与当前 Rope 完全一致，仅比对长度与换行数可能放过同长度改写导致行尾错配。
     pub fn serialized_bytes_for_text(&self, normalized: &str) -> Option<Vec<u8>> {
         if normalized.len() != self.source.len()
             || normalized.bytes().filter(|byte| *byte == b'\n').count()
                 != self.source_format.ending_count()
+            || !self.content_matches_text(normalized)
         {
             return None;
         }

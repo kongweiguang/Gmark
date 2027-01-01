@@ -20,10 +20,24 @@ rustix = { version = "1.1.4", default-features = false, features = ["fs"] }
 tempfile.workspace = true
 
 [lints.rust]
-# 文件系统平台桥需要经审计的原生系统调用，显式声明不继承 workspace 的 unsafe_code = "forbid"。
+# 文件系统平台桥需要经审计的原生系统调用，显式声明 unsafe_code = "deny"（而非 workspace 的 forbid）。
+unsafe_code = "deny"
 unused_must_use = "deny"
 
 [lints.clippy]
+# 与根 Cargo.toml 的 [workspace.lints.clippy] 保持一致（Cargo 禁止部分继承 workspace lints）。
 dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
+if_same_then_else = "allow"
+needless_range_loop = "allow"
+too_many_arguments = "allow"
+let_underscore_future = "allow"
+manual_div_ceil = "allow"
+manual_checked_ops = "allow"
+manual_clamp = "allow"
+module_inception = "allow"
+obfuscated_if_else = "allow"
+question_mark = "allow"
+collapsible_if = "allow"
+collapsible_else_if = "allow"

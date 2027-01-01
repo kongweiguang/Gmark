@@ -359,6 +359,8 @@ fn consume_edit(
             transaction,
             edit_index,
             edit_count,
+            chunk_index,
+            chunk_count,
             start,
             end,
             text,
@@ -374,10 +376,20 @@ fn consume_edit(
                     "recovery batch exceeds the edit limit".to_owned(),
                 ));
             }
-            if start > end || edit_count == 0 || edit_index >= edit_count {
+            if chunk_count > MAX_RECOVERY_CHUNKS_PER_REPLACE {
+                return Err(PagedDocumentError::Recovery(
+                    "recovery batch edit replacement exceeds the chunk limit".to_owned(),
+                ));
+            }
+            if start > end
+                || edit_count == 0
+                || edit_index >= edit_count
+                || chunk_count == 0
+                || chunk_index >= chunk_count
+            {
                 return Ok(false);
             }
-            if edit_index == 0 {
+            if edit_index == 0 && chunk_index == 0 {
                 if pending_batch.is_some() {
                     return Ok(false);
                 }
@@ -389,6 +401,7 @@ fn consume_edit(
                     transaction,
                     edit_count,
                     edits,
+                    in_progress_edit: None,
                     selection: next_selection.map(Into::into),
                     view_mode: next_view_mode,
                 });
@@ -402,8 +415,57 @@ fn consume_edit(
             {
                 return Ok(false);
             }
-            current.edits.push((start..end, std::sync::Arc::from(text)));
-            if current.edits.len() == current.edit_count as usize
+            if chunk_count == 1 {
+                if current.in_progress_edit.is_some() {
+                    return Ok(false);
+                }
+                current.edits.push((start..end, std::sync::Arc::from(text)));
+            } else {
+                if chunk_index == 0 {
+                    if current.in_progress_edit.is_some() {
+                        return Ok(false);
+                    }
+                    let mut chunks = Vec::new();
+                    chunks
+                        .try_reserve_exact(chunk_count as usize)
+                        .map_err(|_| {
+                            PagedDocumentError::Recovery(
+                                "recovery batch chunk allocation failed".to_owned(),
+                            )
+                        })?;
+                    current.in_progress_edit = Some(super::records::PendingBatchEditChunks {
+                        edit_index,
+                        range: start..end,
+                        chunk_count,
+                        chunks,
+                    });
+                }
+                let Some(in_progress) = current.in_progress_edit.as_mut() else {
+                    return Ok(false);
+                };
+                if in_progress.edit_index != edit_index
+                    || in_progress.range != (start..end)
+                    || in_progress.chunk_count != chunk_count
+                    || chunk_index as usize != in_progress.chunks.len()
+                {
+                    return Ok(false);
+                }
+                in_progress.chunks.push(text);
+                if in_progress.chunks.len() == in_progress.chunk_count as usize
+                    && let Some(completed_edit) = current.in_progress_edit.take()
+                {
+                    let total_len = completed_edit.chunks.iter().map(String::len).sum();
+                    let mut combined = String::with_capacity(total_len);
+                    for chunk in completed_edit.chunks {
+                        combined.push_str(&chunk);
+                    }
+                    current
+                        .edits
+                        .push((completed_edit.range, std::sync::Arc::from(combined)));
+                }
+            }
+            if current.in_progress_edit.is_none()
+                && current.edits.len() == current.edit_count as usize
                 && let Some(completed) = pending_batch.take()
             {
                 *selection = completed.selection;

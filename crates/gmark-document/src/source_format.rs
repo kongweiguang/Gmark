@@ -336,13 +336,22 @@ fn apply_ending_count_delta(
     }
 }
 
+/// 在原地修改换行样式数组时避开无谓的整段搬移：等长原地覆写，尾部直接截断/追加。
 fn replace_endings(
     endings: &mut Vec<LineEnding>,
     index: usize,
     removed_len: usize,
     replacement: &[LineEnding],
 ) {
-    endings.splice(index..index + removed_len, replacement.iter().copied());
+    let end = index + removed_len;
+    if removed_len == replacement.len() {
+        endings[index..end].copy_from_slice(replacement);
+    } else if end == endings.len() {
+        endings.truncate(index);
+        endings.extend_from_slice(replacement);
+    } else {
+        endings.splice(index..end, replacement.iter().copied());
+    }
 }
 
 fn dominant_ending(counts: [usize; 3]) -> LineEnding {

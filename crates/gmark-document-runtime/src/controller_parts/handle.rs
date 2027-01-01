@@ -290,6 +290,25 @@ impl DocumentHandle {
             .and_then(|controller| controller.external_conflict_reason())
     }
 
+    /// 饱和递减租约计数，防止无锁读取方在边界竞态下观测到 `usize::MAX` 瞬时下溢。
+    pub(in super::super) fn decrement_lease_saturating(&self) -> usize {
+        let mut current = self.0.leases.load(Ordering::Acquire);
+        loop {
+            if current == 0 {
+                return 0;
+            }
+            match self.0.leases.compare_exchange_weak(
+                current,
+                current - 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(previous) => return previous,
+                Err(actual) => current = actual,
+            }
+        }
+    }
+
     /// 仅时间戳/等价内容变化时同步磁盘身份基线，不推进 revision；监听线程使用。
     pub fn adopt_external_baseline_identity(
         &self,
@@ -297,10 +316,27 @@ impl DocumentHandle {
         expected_identity: FileIdentity,
         backend_identity: gmark_paged_document::FileIdentity,
     ) -> Result<(), ControllerError> {
-        self.lock()?.adopt_external_baseline_identity(
+        self.adopt_external_baseline_identity_and_digest(
+            expected_revision,
+            expected_identity,
+            backend_identity,
+            None,
+        )
+    }
+
+    /// 在单次 Controller 加锁内同时更新磁盘身份基线与可选内容摘要，防止并发编辑导致两者撕裂。
+    pub fn adopt_external_baseline_identity_and_digest(
+        &self,
+        expected_revision: DocumentRevision,
+        expected_identity: FileIdentity,
+        backend_identity: gmark_paged_document::FileIdentity,
+        digest: Option<gmark_paged_document::FileDigest>,
+    ) -> Result<(), ControllerError> {
+        self.lock()?.adopt_external_baseline_identity_and_digest(
             expected_revision,
             &expected_identity,
             backend_identity,
+            digest,
         )
     }
 
@@ -486,6 +522,27 @@ impl DocumentLease {
         self.handle.lease()
     }
 
+    /// 在 `lease_gate` 内原子地仅当不是最后一个租约时释放本租约；若本租约已是最后一个所有者，
+    /// 原样归还 `Err(self)`，彻底消除跨 crate 释放替换租约时的 TOCTOU 归零竞态。
+    pub fn try_release_if_not_last(self) -> Result<(), Self> {
+        if self.released.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let gate = self.handle.lock_lease_gate();
+        if self.released.load(Ordering::Acquire) {
+            drop(gate);
+            return Ok(());
+        }
+        if self.handle.lease_count() <= 1 {
+            drop(gate);
+            return Err(self);
+        }
+        self.released.store(true, Ordering::Release);
+        let _ = self.handle.decrement_lease_saturating();
+        drop(gate);
+        Ok(())
+    }
+
     fn release(&self) {
         if self.released.swap(true, Ordering::AcqRel) {
             return;
@@ -495,12 +552,7 @@ impl DocumentLease {
         // the slot gone and creates a new owner; it can never become active on
         // a handle that the registry has already removed.
         let gate = self.handle.lock_lease_gate();
-        let previous = self.handle.0.leases.fetch_sub(1, Ordering::AcqRel);
-        if previous == 0 {
-            self.handle.0.leases.store(0, Ordering::Release);
-            drop(gate);
-            return;
-        }
+        let previous = self.handle.decrement_lease_saturating();
         if previous != 1 {
             drop(gate);
             return;

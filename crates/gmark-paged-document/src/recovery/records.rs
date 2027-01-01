@@ -47,6 +47,10 @@ pub(super) enum EditRecord {
         transaction: u64,
         edit_index: u32,
         edit_count: u32,
+        #[serde(default)]
+        chunk_index: u32,
+        #[serde(default = "default_chunk_count")]
+        chunk_count: u32,
         start: u64,
         end: u64,
         text: String,
@@ -95,8 +99,20 @@ pub(super) struct PendingBatchReplace {
     pub(super) transaction: u64,
     pub(super) edit_count: u32,
     pub(super) edits: Vec<(Range<u64>, std::sync::Arc<str>)>,
+    pub(super) in_progress_edit: Option<PendingBatchEditChunks>,
     pub(super) selection: Option<PagedRecoverySelection>,
     pub(super) view_mode: String,
+}
+
+pub(super) struct PendingBatchEditChunks {
+    pub(super) edit_index: u32,
+    pub(super) range: Range<u64>,
+    pub(super) chunk_count: u32,
+    pub(super) chunks: Vec<String>,
+}
+
+fn default_chunk_count() -> u32 {
+    1
 }
 
 impl RecoveryEncoding {

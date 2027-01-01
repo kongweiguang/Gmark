@@ -143,13 +143,34 @@ unused_must_use = "deny"
 dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
+# Allow stylistic patterns the project doesn't enforce. These mirror the
+# spirit of gpui-component's workspace lints — categorically silence
+# noise (range-loop indexing, identical-block flagging, helper-arg
+# counts, "future detached via let _") while keeping real correctness
+# lints active.
+if_same_then_else = "allow"
+needless_range_loop = "allow"
+too_many_arguments = "allow"
+let_underscore_future = "allow"
+manual_div_ceil = "allow"
+manual_checked_ops = "allow"
+manual_clamp = "allow"
+module_inception = "allow"
+obfuscated_if_else = "allow"
+question_mark = "allow"
+collapsible_if = "allow"
+collapsible_else_if = "allow"
 
 [lints.rust]
-# 主包平台桥需要少量经审计的原生调用；默认拒绝 unsafe，仅允许源码中的窄作用域例外。
+# Cargo forbids mixing [lints] workspace = true with table overrides, so the
+# root package mirrors workspace.lints while lowering unsafe_code to "deny"
+# for narrowly scoped native platform bridges.
 unsafe_code = "deny"
 unused_must_use = "deny"
 
 [lints.clippy]
+# Kept in sync with [workspace.lints.clippy] because Cargo disallows partial
+# workspace lint inheritance on the root package.
 dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"

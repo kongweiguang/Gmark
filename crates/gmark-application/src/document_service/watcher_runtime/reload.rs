@@ -151,7 +151,7 @@ pub(super) fn disk_identity_matches(
 
 /// 仅在合并/比较预算内物化规范化磁盘文本；调用方已校验小文件上限。
 pub(super) fn read_normalized_source(source: &FileSource) -> Result<String, String> {
-    let len = source.identity().map_err(|error| error.to_string())?.len;
+    let len = source.logical_len();
     let bytes = source
         .read_range(0, len)
         .map_err(|error| error.to_string())?;
