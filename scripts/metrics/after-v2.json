@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
-  "captured_at_utc": "2027-01-01T12:11:53.8848751Z",
-  "git_commit": "db496701",
+  "captured_at_utc": "2027-01-01T13:39:54.4749546Z",
+  "git_commit": "cc52ecd0",
   "loc_definition": "physical lines in *.rs files (excluding vendor/ from production totals)",
   "workspace_members": 30,
   "production_src": {
-    "files": 1038,
-    "loc": 376964
+    "files": 1025,
+    "loc": 373963
   },
   "tests": {
     "files": 518,
-    "loc": 171669,
+    "loc": 171875,
     "test_binaries": 291
   },
   "benches": {
@@ -21,8 +21,8 @@
     "loc": 1438
   },
   "total_src_tests": {
-    "files": 1556,
-    "loc": 548633
+    "files": 1543,
+    "loc": 545838
   },
   "parts_directories": {
     "directories": 2,
@@ -37,217 +37,5 @@
   "vendor": {
     "files": 205,
     "loc": 155419
-  },
-  "per_crate": [
-    {
-      "member": ".",
-      "src_files": 92,
-      "src_loc": 26082,
-      "tests_files": 53,
-      "tests_loc": 14344
-    },
-    {
-      "member": "crates/gmark-application",
-      "src_files": 19,
-      "src_loc": 5539,
-      "tests_files": 10,
-      "tests_loc": 3849
-    },
-    {
-      "member": "crates/gmark-document-core",
-      "src_files": 9,
-      "src_loc": 2081,
-      "tests_files": 4,
-      "tests_loc": 993
-    },
-    {
-      "member": "crates/gmark-document",
-      "src_files": 5,
-      "src_loc": 1588,
-      "tests_files": 4,
-      "tests_loc": 747
-    },
-    {
-      "member": "crates/gmark-document-runtime",
-      "src_files": 16,
-      "src_loc": 7848,
-      "tests_files": 16,
-      "tests_loc": 5600
-    },
-    {
-      "member": "crates/gmark-config",
-      "src_files": 22,
-      "src_loc": 6151,
-      "tests_files": 8,
-      "tests_loc": 2909
-    },
-    {
-      "member": "crates/gmark-export",
-      "src_files": 24,
-      "src_loc": 8914,
-      "tests_files": 12,
-      "tests_loc": 3721
-    },
-    {
-      "member": "crates/gmark-file-platform",
-      "src_files": 2,
-      "src_loc": 415,
-      "tests_files": 1,
-      "tests_loc": 120
-    },
-    {
-      "member": "crates/gmark-fuzz-support",
-      "src_files": 1,
-      "src_loc": 316,
-      "tests_files": 1,
-      "tests_loc": 172
-    },
-    {
-      "member": "crates/gmark-i18n",
-      "src_files": 9,
-      "src_loc": 2172,
-      "tests_files": 4,
-      "tests_loc": 1145
-    },
-    {
-      "member": "crates/gmark-infrastructure",
-      "src_files": 15,
-      "src_loc": 3681,
-      "tests_files": 11,
-      "tests_loc": 2547
-    },
-    {
-      "member": "crates/gmark-json-graph",
-      "src_files": 8,
-      "src_loc": 1741,
-      "tests_files": 1,
-      "tests_loc": 412
-    },
-    {
-      "member": "crates/gmark-markdown",
-      "src_files": 21,
-      "src_loc": 7196,
-      "tests_files": 5,
-      "tests_loc": 1265
-    },
-    {
-      "member": "crates/gmark-math-edit",
-      "src_files": 8,
-      "src_loc": 4434,
-      "tests_files": 2,
-      "tests_loc": 667
-    },
-    {
-      "member": "crates/gmark-paged-document",
-      "src_files": 32,
-      "src_loc": 10635,
-      "tests_files": 18,
-      "tests_loc": 4005
-    },
-    {
-      "member": "crates/gmark-plugin-markdown",
-      "src_files": 255,
-      "src_loc": 107870,
-      "tests_files": 104,
-      "tests_loc": 41883
-    },
-    {
-      "member": "crates/gmark-plugin-media",
-      "src_files": 30,
-      "src_loc": 10384,
-      "tests_files": 13,
-      "tests_loc": 4262
-    },
-    {
-      "member": "crates/gmark-plugin-pdf",
-      "src_files": 19,
-      "src_loc": 8624,
-      "tests_files": 5,
-      "tests_loc": 1826
-    },
-    {
-      "member": "crates/gmark-plugin-sdk",
-      "src_files": 9,
-      "src_loc": 3257,
-      "tests_files": 4,
-      "tests_loc": 1875
-    },
-    {
-      "member": "crates/gmark-plugin-settings",
-      "src_files": 23,
-      "src_loc": 9300,
-      "tests_files": 15,
-      "tests_loc": 5052
-    },
-    {
-      "member": "crates/gmark-plugin-source",
-      "src_files": 52,
-      "src_loc": 21254,
-      "tests_files": 41,
-      "tests_loc": 12637
-    },
-    {
-      "member": "crates/gmark-plugin-structured",
-      "src_files": 48,
-      "src_loc": 15407,
-      "tests_files": 16,
-      "tests_loc": 5588
-    },
-    {
-      "member": "crates/gmark-plugin-typst",
-      "src_files": 24,
-      "src_loc": 8536,
-      "tests_files": 10,
-      "tests_loc": 3292
-    },
-    {
-      "member": "crates/gmark-recovery-codec",
-      "src_files": 1,
-      "src_loc": 148,
-      "tests_files": 1,
-      "tests_loc": 62
-    },
-    {
-      "member": "crates/gmark-source-tools",
-      "src_files": 33,
-      "src_loc": 10250,
-      "tests_files": 14,
-      "tests_loc": 2821
-    },
-    {
-      "member": "crates/gmark-typst",
-      "src_files": 24,
-      "src_loc": 9235,
-      "tests_files": 12,
-      "tests_loc": 3329
-    },
-    {
-      "member": "crates/gmark-ui",
-      "src_files": 91,
-      "src_loc": 24342,
-      "tests_files": 29,
-      "tests_loc": 8003
-    },
-    {
-      "member": "crates/gmark-update-core",
-      "src_files": 10,
-      "src_loc": 3211,
-      "tests_files": 3,
-      "tests_loc": 886
-    },
-    {
-      "member": "crates/gmark-workbench",
-      "src_files": 125,
-      "src_loc": 52627,
-      "tests_files": 98,
-      "tests_loc": 36708
-    },
-    {
-      "member": "xtask",
-      "src_files": 11,
-      "src_loc": 3726,
-      "tests_files": 3,
-      "tests_loc": 949
-    }
-  ]
+  }
 }
