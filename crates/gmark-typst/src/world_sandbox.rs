@@ -156,7 +156,7 @@ pub(super) fn resolve_sandboxed_workspace_path_with_meta(
         current.push(segment);
         let metadata =
             fs::symlink_metadata(&current).map_err(|err| FileError::from_io(err, &current))?;
-        if metadata.file_type().is_symlink() || is_reparse_point(&metadata) {
+        if is_disallowed_reparse_point(&current, &metadata) {
             return Err(FileError::AccessDenied);
         }
         let is_last = index + 1 == segments.len();
@@ -187,10 +187,7 @@ pub(super) fn resolve_sandboxed_workspace_path_with_meta(
 
 pub(super) fn read_bounded_regular_file(path: &Path) -> FileResult<Bytes> {
     let metadata = fs::symlink_metadata(path).map_err(|err| FileError::from_io(err, path))?;
-    if metadata.file_type().is_symlink()
-        || is_reparse_point(&metadata)
-        || !metadata.file_type().is_file()
-    {
+    if is_disallowed_reparse_point(path, &metadata) || !metadata.file_type().is_file() {
         return Err(FileError::AccessDenied);
     }
     if metadata.len() > MAX_WORKSPACE_FILE_BYTES {
@@ -212,18 +209,43 @@ pub(super) fn read_bounded_regular_file(path: &Path) -> FileResult<Bytes> {
     Ok(Bytes::new(bytes))
 }
 
-/// 统一识别目录联接等 Windows 重解析点，包缓存与工作区使用相同边界。
-pub(super) fn is_reparse_point(metadata: &fs::Metadata) -> bool {
+/// Windows `FILE_ATTRIBUTE_REPARSE_POINT` bit shared by symlinks, junctions, and benign cloud placeholders.
+#[cfg(any(windows, test))]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+
+/// 判断路径元数据是否指向必须拒绝的符号链接、NTFS junction 或挂载点。
+///
+/// Windows 11 上 OneDrive / iCloud Drive 的云占位文件同样带 `FILE_ATTRIBUTE_REPARSE_POINT`
+/// (`0x0400`)，直接按该属性拒绝会误伤正常云盘文档。优先使用标准库 `FileType::is_symlink()`；
+/// 若仍带有 `0x0400`，仅在 `fs::read_link` 成功解析为链接/联接目标时拒绝，从而放行云占位文件。
+pub(crate) fn is_disallowed_reparse_point(path: &Path, metadata: &fs::Metadata) -> bool {
+    let is_symlink = metadata.file_type().is_symlink();
     #[cfg(windows)]
     {
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        let attrs = metadata.file_attributes();
+        classify_reparse_point(attrs, is_symlink, || fs::read_link(path).is_ok())
     }
     #[cfg(not(windows))]
     {
-        let _ = metadata;
-        false
+        let _ = path;
+        is_symlink
     }
+}
+
+/// Pure classification helper so cloud-placeholder vs link-redirection rules are testable on any host.
+#[cfg(any(windows, test))]
+fn classify_reparse_point(
+    file_attributes: u32,
+    is_symlink: bool,
+    has_link_target: impl FnOnce() -> bool,
+) -> bool {
+    if is_symlink {
+        return true;
+    }
+    if file_attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return has_link_target();
+    }
+    false
 }
 
 /// Converts days since 1970-01-01 to Gregorian `(year, month, day)` using Howard Hinnant's algorithm.
@@ -242,3 +264,7 @@ pub(super) fn civil_from_unix_days(days_since_epoch: i64) -> (i32, u8, u8) {
     }
     (year as i32, month as u8, day as u8)
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/world_sandbox.rs"]
+mod tests;

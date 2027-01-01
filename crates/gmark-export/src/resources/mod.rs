@@ -322,82 +322,76 @@ pub fn count_local_export_resources(
         .count()
 }
 
-/// Rewrites standalone media/file links into HTML or standard links according to `media_display`.
+/// 独立媒体行改写结果：区分 GMark 受控 HTML 块（跳过二次 HTML 清洗）与标准 Markdown 链接。
+pub(crate) enum StandaloneMediaRewrite {
+    Html(String),
+    Markdown(String),
+}
+
+/// 尝试将单行独立媒体/文件链接改写为受控 HTML 卡片/媒体标签或标准 Markdown 链接。
 ///
-/// Called after user-HTML sanitization so GMark-owned `<video>` and `<audio>` elements are
-/// never stripped while raw user `<video>`/`<audio>` tags remain blocked.
-pub(crate) fn rewrite_standalone_media_blocks(
-    markdown: &str,
+/// 在用户原始 HTML 清洗之后执行，确保 GMark 自有的 `<video>`/`<audio>` 保留完整功能，
+/// 同时不会误伤普通正文或代码块。
+pub(crate) fn rewrite_standalone_media_line(
+    line: &str,
     base_dir: Option<&Path>,
     media_display: &ExportMediaDisplay,
     locale: ExportLocale,
-) -> String {
-    let mut active_fence = None;
-    let mut rewritten = Vec::with_capacity(markdown.lines().count());
-    for line in markdown.split('\n') {
-        if let Some((marker, length)) = active_fence {
-            rewritten.push(line.to_owned());
-            if is_closing_fence(line, marker, length) {
-                active_fence = None;
-            }
-            continue;
-        }
-        if let Some(fence) = opening_fence(line) {
-            active_fence = Some(fence);
-            rewritten.push(line.to_owned());
-            continue;
-        }
-        let replacement = standalone_media_line(line, base_dir).and_then(|(prefix, link)| {
-            let mode = media_display.effective_mode(&link);
-            if link.is_image_syntax && mode == ExportMediaMode::Inline {
-                return None;
-            }
-            let rendered = match (link.kind, mode) {
-                (_, ExportMediaMode::Card)
-                | (StandardMediaKind::File | StandardMediaKind::Image, ExportMediaMode::Inline) => {
-                    let (href, status) = match &link.location {
-                        ResourceLocation::Local(_)
-                            if is_file_uri_destination(&link.destination) =>
-                        {
-                            (None, locale.status_unsupported_protocol())
-                        }
-                        ResourceLocation::Local(path) if path.is_file() => {
-                            (None, locale.status_ready())
-                        }
-                        ResourceLocation::Local(_) => (None, locale.status_missing()),
-                        ResourceLocation::Url(url)
-                            if link.is_unsafe_url() || !is_safe_export_url(url.as_str(), true) =>
-                        {
-                            (None, locale.status_unsupported_protocol())
-                        }
-                        ResourceLocation::Url(url) => {
-                            (Some(url.to_string()), locale.status_online())
-                        }
-                    };
-                    render_resource_card_html(&link, href.as_deref(), status)
-                }
-                (StandardMediaKind::Video | StandardMediaKind::Audio, ExportMediaMode::Inline) => {
-                    if link.is_unsafe_url() || !is_safe_export_url(&link.destination, false) {
-                        render_resource_card_html(&link, None, locale.status_unsupported_protocol())
-                    } else {
-                        render_inline_media_html(&link, &link.destination, locale)
-                    }
-                }
-                (_, ExportMediaMode::Link) => {
-                    if link.is_unsafe_url() || !is_safe_export_url(&link.destination, true) {
-                        render_resource_card_html(&link, None, locale.status_unsupported_protocol())
-                    } else if link.is_image_syntax {
-                        render_standard_link_html(&link, &link.destination, locale)
-                    } else if link.is_legacy_resource_marker {
-                        render_standard_link_markdown(&link, &link.destination, false)
-                    } else {
-                        return None;
-                    }
-                }
-            };
-            Some(format!("{prefix}{rendered}"))
-        });
-        rewritten.push(replacement.unwrap_or_else(|| line.to_owned()));
+) -> Option<StandaloneMediaRewrite> {
+    let (prefix, link) = standalone_media_line(line, base_dir)?;
+    let mode = media_display.effective_mode(&link);
+    if link.is_image_syntax && mode == ExportMediaMode::Inline {
+        return None;
     }
-    rewritten.join("\n")
+    match (link.kind, mode) {
+        (_, ExportMediaMode::Card)
+        | (StandardMediaKind::File | StandardMediaKind::Image, ExportMediaMode::Inline) => {
+            let (href, status) = match &link.location {
+                ResourceLocation::Local(_) if is_file_uri_destination(&link.destination) => {
+                    (None, locale.status_unsupported_protocol())
+                }
+                ResourceLocation::Local(path) if path.is_file() => (None, locale.status_ready()),
+                ResourceLocation::Local(_) => (None, locale.status_missing()),
+                ResourceLocation::Url(url)
+                    if link.is_unsafe_url() || !is_safe_export_url(url.as_str(), true) =>
+                {
+                    (None, locale.status_unsupported_protocol())
+                }
+                ResourceLocation::Url(url) => (Some(url.to_string()), locale.status_online()),
+            };
+            Some(StandaloneMediaRewrite::Html(format!(
+                "{prefix}{}",
+                render_resource_card_html(&link, href.as_deref(), status)
+            )))
+        }
+        (StandardMediaKind::Video | StandardMediaKind::Audio, ExportMediaMode::Inline) => {
+            let rendered = if link.is_unsafe_url() || !is_safe_export_url(&link.destination, false)
+            {
+                render_resource_card_html(&link, None, locale.status_unsupported_protocol())
+            } else {
+                render_inline_media_html(&link, &link.destination, locale)
+            };
+            Some(StandaloneMediaRewrite::Html(format!("{prefix}{rendered}")))
+        }
+        (_, ExportMediaMode::Link) => {
+            if link.is_unsafe_url() || !is_safe_export_url(&link.destination, true) {
+                Some(StandaloneMediaRewrite::Html(format!(
+                    "{prefix}{}",
+                    render_resource_card_html(&link, None, locale.status_unsupported_protocol())
+                )))
+            } else if link.is_image_syntax {
+                Some(StandaloneMediaRewrite::Html(format!(
+                    "{prefix}{}",
+                    render_standard_link_html(&link, &link.destination, locale)
+                )))
+            } else if link.is_legacy_resource_marker {
+                Some(StandaloneMediaRewrite::Markdown(format!(
+                    "{prefix}{}",
+                    render_standard_link_markdown(&link, &link.destination, false)
+                )))
+            } else {
+                None
+            }
+        }
+    }
 }

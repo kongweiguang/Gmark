@@ -5,7 +5,7 @@
 //! External `<image href="...">` filesystem/network loads and nested SVG data URIs are explicitly
 //! rejected so rendering untrusted SVG files stays side-effect free and strictly bounded.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -67,14 +67,14 @@ pub struct SvgRasterCacheKey {
     pub revision: u64,
 }
 
-/// Bounded per-view raster cache keyed by `(path, revision, quality_tier)` with hit/miss counters.
+/// Bounded per-view LRU raster cache keyed by `(path, revision, quality_tier)` with hit/miss counters.
 ///
-/// Keeping the cache bounded to a small entry count prevents retained GPU textures from
-/// accumulating across repeated edits while guaranteeing zero re-rasterization when the
-/// same `(path, revision, quality_tier)` is rendered across frames or within a zoom tier.
+/// Evicting only the least-recently-used entry prevents retained GPU textures from
+/// accumulating across repeated edits without full-flush cache thrashing.
 #[derive(Default)]
 pub struct SvgRasterCache {
     entries: HashMap<(SvgRasterCacheKey, u8), std::result::Result<Arc<SvgPreviewAsset>, String>>,
+    access_order: VecDeque<(SvgRasterCacheKey, u8)>,
     rasterize_count: usize,
     hit_count: usize,
 }
@@ -110,7 +110,9 @@ impl SvgRasterCache {
         key: &SvgRasterCacheKey,
         tier: u8,
     ) -> Option<std::result::Result<Arc<SvgPreviewAsset>, String>> {
-        let entry = self.entries.get(&(key.clone(), tier)).cloned()?;
+        let full_key = (key.clone(), tier);
+        let entry = self.entries.get(&full_key).cloned()?;
+        self.touch(&full_key);
         self.hit_count = self.hit_count.saturating_add(1);
         Some(entry)
     }
@@ -120,18 +122,44 @@ impl SvgRasterCache {
         self.hit_count = self.hit_count.saturating_add(1);
     }
 
-    /// Stores an externally completed (async background) rasterization result for `(key, tier)`.
+    /// Stores an externally completed (async background) rasterization result for `(key, tier)`
+    /// using exact LRU eviction instead of clearing all cached entries on overflow.
     pub fn insert_rasterized(
         &mut self,
         key: SvgRasterCacheKey,
         tier: u8,
         outcome: std::result::Result<Arc<SvgPreviewAsset>, String>,
     ) {
-        if self.entries.len() >= MAX_SVG_CACHE_ENTRIES {
-            self.entries.clear();
+        let full_key = (key, tier);
+        if self.entries.contains_key(&full_key) {
+            self.entries.insert(full_key.clone(), outcome);
+            self.touch(&full_key);
+            self.rasterize_count = self.rasterize_count.saturating_add(1);
+            return;
+        }
+        while self.entries.len() >= MAX_SVG_CACHE_ENTRIES {
+            if let Some(evicted) = self.access_order.pop_front() {
+                self.entries.remove(&evicted);
+            } else {
+                self.entries.clear();
+                break;
+            }
         }
         self.rasterize_count = self.rasterize_count.saturating_add(1);
-        self.entries.insert((key, tier), outcome);
+        self.entries.insert(full_key.clone(), outcome);
+        self.access_order.push_back(full_key);
+    }
+
+    /// Moves an existing cache key to the MRU tail of `access_order`.
+    fn touch(&mut self, key: &(SvgRasterCacheKey, u8)) {
+        if let Some(pos) = self
+            .access_order
+            .iter()
+            .position(|existing| existing == key)
+            && let Some(entry) = self.access_order.remove(pos)
+        {
+            self.access_order.push_back(entry);
+        }
     }
 
     /// Returns the cached rasterized asset for `key` at default 2x quality, rasterizing on a miss.
@@ -163,6 +191,19 @@ impl SvgRasterCache {
     /// Clears all cached entries (used on explicit reload or view teardown).
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.access_order.clear();
+    }
+
+    /// Returns the number of cached entries currently retained.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Returns `true` when no rasterized entries are currently cached.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 
     /// Returns how many times `resvg` rasterization actually executed (cache misses).
@@ -312,20 +353,7 @@ pub fn rasterize_svg_preview_at_scale(
     );
     let mut buffer = image::RgbaImage::from_raw(pixmap.width(), pixmap.height(), pixmap.take())
         .context("SVG renderer returned an invalid pixel buffer")?;
-    let mut has_transparency = false;
-    for pixel in buffer.as_flat_samples_mut().samples.as_chunks_mut::<4>().0 {
-        if pixel[3] < 255 {
-            has_transparency = true;
-        }
-        // tiny-skia outputs premultiplied RGBA; GPUI RenderImage expects straight BGRA.
-        pixel.swap(0, 2);
-        if pixel[3] > 0 {
-            let alpha = f32::from(pixel[3]) / 255.0;
-            for channel in &mut pixel[..3] {
-                *channel = (f32::from(*channel) / alpha).min(255.0) as u8;
-            }
-        }
-    }
+    let has_transparency = unpremultiply_rgba_to_bgra(buffer.as_flat_samples_mut().samples);
     Ok(SvgPreviewAsset {
         width: raster_size.width,
         height: raster_size.height,
@@ -334,6 +362,32 @@ pub fn rasterize_svg_preview_at_scale(
         has_transparency,
         image: Arc::new(RenderImage::new(smallvec![Frame::new(buffer)])),
     })
+}
+
+/// Converts tiny-skia premultiplied RGBA pixels into straight BGRA in place and reports transparency.
+///
+/// Skips floating-point unpremultiplication for fully opaque (`alpha == 255`) and fully transparent
+/// (`alpha == 0`) pixels while preserving exact float unpremultiply math for semi-transparent pixels.
+pub fn unpremultiply_rgba_to_bgra(samples: &mut [u8]) -> bool {
+    let mut has_transparency = false;
+    for pixel in samples.as_chunks_mut::<4>().0 {
+        let a = pixel[3];
+        if a == 255 {
+            pixel.swap(0, 2);
+            continue;
+        }
+        has_transparency = true;
+        if a == 0 {
+            pixel.fill(0);
+            continue;
+        }
+        pixel.swap(0, 2);
+        let alpha = f32::from(a) / 255.0;
+        pixel[0] = (f32::from(pixel[0]) / alpha).min(255.0) as u8;
+        pixel[1] = (f32::from(pixel[1]) / alpha).min(255.0) as u8;
+        pixel[2] = (f32::from(pixel[2]) / alpha).min(255.0) as u8;
+    }
+    has_transparency
 }
 
 /// Computes the crisp 2x preview raster size constrained by edge and pixel hard budgets.

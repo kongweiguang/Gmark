@@ -1,6 +1,24 @@
 // @author kongweiguang
 
-use super::{cancellable_browser_work, export_runtime, launch_export_browser};
+use super::{
+    DEFAULT_PNG_DEVICE_SCALE_FACTOR, cancellable_browser_work, export_runtime,
+    launch_export_browser, png_device_metrics_params, shared_export_runtime,
+};
+
+/// BUG-044：PNG 导出默认 2.0 HiDPI 缩放并拦截非有限或越界值，同时复用共享 Tokio 运行时。
+#[test]
+fn png_metrics_default_to_hidpi_and_runtime_is_reused() -> anyhow::Result<()> {
+    let default_metrics = png_device_metrics_params(DEFAULT_PNG_DEVICE_SCALE_FACTOR);
+    assert!((default_metrics.device_scale_factor - 2.0).abs() < f64::EPSILON);
+    assert!((png_device_metrics_params(f64::NAN).device_scale_factor - 2.0).abs() < f64::EPSILON);
+    assert!((png_device_metrics_params(99.0).device_scale_factor - 4.0).abs() < f64::EPSILON);
+    assert!((png_device_metrics_params(0.1).device_scale_factor - 0.5).abs() < f64::EPSILON);
+
+    let first = shared_export_runtime("first runtime")?;
+    let second = shared_export_runtime("second runtime")?;
+    assert!(std::ptr::eq(first, second));
+    Ok(())
+}
 
 /// 有界等待使用同一截止时间，挂起的浏览器操作必须返回格式可识别的超时原因。
 #[test]

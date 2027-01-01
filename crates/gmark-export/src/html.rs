@@ -5,21 +5,23 @@
 use std::path::Path;
 
 use anyhow::anyhow;
-use base64::{Engine as _, engine::general_purpose};
 use gmark_markdown::escape_html;
 use pulldown_cmark::{Options, html};
 
-use crate::inline_events::build_export_events;
+use crate::inline_events::{ExportSlots, build_export_events_and_titles};
 use crate::markup::{
-    CodeFenceState, is_root_comment_start, rewrite_scaled_standalone_images,
-    rewrite_unsafe_html_blocks,
+    CodeFenceState, collect_html_region, is_closing_fence, is_root_comment_start,
+    maybe_image_reference_definitions, rewrite_scaled_standalone_image_line, root_html_start,
+    sanitize_html_block,
 };
-use crate::math::{rewrite_display_math_blocks, rewrite_inline_math, rewrite_mermaid_blocks};
-use crate::resources::rewrite_standalone_media_blocks;
+use crate::math::{
+    collect_display_math_region, is_root_display_math_start, parse_mermaid_fence_start,
+    render_display_math_region_html, render_mermaid_fence_html,
+    rewrite_inline_math_line_with_slots,
+};
+use crate::resources::{StandaloneMediaRewrite, rewrite_standalone_media_line};
 use crate::theme::{chromium_pdf_theme_css_with_options, theme_css_with_template};
-use crate::toc::{
-    apply_table_of_contents_and_heading_ids, collect_heading_titles, strip_yaml_frontmatter,
-};
+use crate::toc::{apply_table_of_contents_and_heading_ids, strip_yaml_frontmatter};
 use crate::{
     ExportCancellation, ExportLocale, ExportMediaMode, ExportOptions, ExportRequest, ExportTheme,
 };
@@ -276,9 +278,9 @@ fn render_html_document_cancellable(
 
 /// 将 Markdown 源码渲染为浏览器导出正文 HTML 片段。
 ///
-/// 管线约束：最前端统一剥离合法 YAML Frontmatter；随后仅执行一次用户原始 HTML 安全清洗，
-/// 再依次注入 GMark 自有受控 HTML（缩放图片、注释、媒体卡片、数学、Mermaid、目录、高亮与裸链），
-/// 既不重复清洗也不降低任何安全边界。
+/// 采用“单遍预扫描 + 单次 `pulldown-cmark` 解析”管线：预扫描一次完成围栏追踪、用户块级 HTML
+/// 清洗、缩放图片、可见注释、独立媒体、展示公式、Mermaid 与行内公式槽位隔离；随后单次解析同步
+/// 完成行内 HTML 清洗、纯文本标题提取（保留公式源码）、本地图片内联、槽位还原与 `[TOC]` 展开。
 fn render_browser_html_body_cancellable(
     markdown: &str,
     theme: &ExportTheme,
@@ -291,64 +293,160 @@ fn render_browser_html_body_cancellable(
         return Err(anyhow!("export cancelled"));
     }
     let markdown = strip_yaml_frontmatter(markdown);
-    let rewritten = rewrite_unsafe_html_blocks(
+    let mut slots = ExportSlots::new(markdown);
+    let rewritten = rewrite_blocks_and_inline_math_single_pass(
         markdown,
+        theme,
         base_dir,
         allowed_root,
-        markdown_options(),
+        options,
+        &mut slots,
         cancelled,
     )?;
-    let rewritten = if options.media_display.image == ExportMediaMode::Inline {
-        rewrite_scaled_standalone_images(&rewritten, base_dir, allowed_root, cancelled)?
-    } else {
-        rewritten
-    };
     if cancelled.is_cancelled() {
         return Err(anyhow!("export cancelled"));
     }
-    let rewritten = rewrite_visible_comment_blocks(&rewritten);
-    if cancelled.is_cancelled() {
-        return Err(anyhow!("export cancelled"));
-    }
-    // Rewrite standalone media/file links after raw HTML sanitization so GMark-owned
-    // `<video>`/`<audio>` figures pass through intact while user-authored media tags stay blocked.
-    let rewritten = rewrite_standalone_media_blocks(
-        &rewritten,
-        base_dir,
-        &options.media_display,
-        options.locale,
-    );
-    let rewritten = rewrite_display_math_blocks(&rewritten, theme, cancelled)?;
-    if cancelled.is_cancelled() {
-        return Err(anyhow!("export cancelled"));
-    }
-    let rewritten = rewrite_mermaid_blocks(&rewritten, theme, cancelled)?;
-    if cancelled.is_cancelled() {
-        return Err(anyhow!("export cancelled"));
-    }
-    // Collect plain heading titles before inline math is replaced by SVG markup so heading
-    // titles/slugs keep the original math source text (`$E=mc^2$`). Inline math is line-local and
-    // never changes heading events, so titles stay aligned with final parsed heading events.
-    let heading_titles = collect_heading_titles(&rewritten, markdown_options());
-    let rewritten = rewrite_inline_math(&rewritten, theme, cancelled)?;
-    if cancelled.is_cancelled() {
-        return Err(anyhow!("export cancelled"));
-    }
-    let events = build_export_events(
+    let (events, heading_titles) = build_export_events_and_titles(
         &rewritten,
         markdown_options(),
         base_dir,
         allowed_root,
+        &slots,
         cancelled,
     )?;
     let events = apply_table_of_contents_and_heading_ids(events, &heading_titles);
-    let mut body = String::new();
+    let mut body = String::with_capacity(rewritten.len() + 64);
     html::push_html(&mut body, events.into_iter());
-    let body = restore_visible_comment_payloads(&body);
     if cancelled.is_cancelled() {
         return Err(anyhow!("export cancelled"));
     }
     Ok(body)
+}
+
+/// 单遍扫描根级块构造与行内公式，直接写入单个缓冲并将受控 HTML 存入无碰撞槽位。
+fn rewrite_blocks_and_inline_math_single_pass(
+    markdown: &str,
+    theme: &ExportTheme,
+    base_dir: Option<&Path>,
+    allowed_root: Option<&Path>,
+    options: &ExportOptions,
+    slots: &mut ExportSlots,
+    cancelled: &dyn ExportCancellation,
+) -> anyhow::Result<String> {
+    let lines: Vec<&str> = markdown.split('\n').collect();
+    let image_defs = if options.media_display.image == ExportMediaMode::Inline {
+        maybe_image_reference_definitions(markdown)
+    } else {
+        std::collections::HashMap::new()
+    };
+    let mut output = String::with_capacity(markdown.len() + 64);
+    let mut active_fence = CodeFenceState::default();
+    let mut index = 0usize;
+
+    while index < lines.len() {
+        if cancelled.is_cancelled() {
+            return Err(anyhow!("export cancelled"));
+        }
+        let line = lines[index];
+        if index > 0 {
+            output.push('\n');
+        }
+        if active_fence.is_inside() {
+            output.push_str(line);
+            active_fence.observe_closing(line);
+            index += 1;
+            continue;
+        }
+        if let Some(fence) = parse_mermaid_fence_start(line) {
+            let mut end = index + 1;
+            while end < lines.len() && !is_closing_fence(lines[end], fence.marker, fence.length) {
+                end += 1;
+            }
+            if end < lines.len() {
+                let raw = lines[index..=end].join("\n");
+                if cancelled.is_cancelled() {
+                    return Err(anyhow!("export cancelled"));
+                }
+                if let Some(html) = render_mermaid_fence_html(&raw, theme) {
+                    output.push_str(&slots.push_block(html));
+                } else {
+                    output.push_str(&raw);
+                }
+                index = end + 1;
+                continue;
+            }
+            active_fence.enter(fence.marker, fence.length);
+            output.push_str(line);
+            index += 1;
+            continue;
+        }
+        if active_fence.observe_opening(line) {
+            output.push_str(line);
+            index += 1;
+            continue;
+        }
+        if let Some(html_start) = root_html_start(line) {
+            let end = collect_html_region(&lines, index, &html_start);
+            let raw = lines[index..end].join("\n");
+            let sanitized = sanitize_html_block(&raw, base_dir, allowed_root);
+            output.push_str(&slots.push_block(sanitized));
+            index = end;
+            continue;
+        }
+        if is_root_comment_start(line) {
+            let start = index;
+            let mut end = index;
+            while end < lines.len() && !lines[end].contains("-->") {
+                end += 1;
+            }
+            if end < lines.len() {
+                let raw = lines[start..=end].join("\n");
+                output.push_str(&slots.push_block(format!(
+                    "<pre class=\"vlt-comment\">{}</pre>",
+                    escape_html(&raw)
+                )));
+                index = end + 1;
+                continue;
+            }
+        }
+        if options.media_display.image == ExportMediaMode::Inline
+            && let Some(html) =
+                rewrite_scaled_standalone_image_line(line, &image_defs, base_dir, allowed_root)
+        {
+            output.push_str(&slots.push_block(html));
+            index += 1;
+            continue;
+        }
+        if let Some(media) =
+            rewrite_standalone_media_line(line, base_dir, &options.media_display, options.locale)
+        {
+            match media {
+                StandaloneMediaRewrite::Html(html) => output.push_str(&slots.push_block(html)),
+                StandaloneMediaRewrite::Markdown(md) => output.push_str(&md),
+            }
+            index += 1;
+            continue;
+        }
+        if is_root_display_math_start(line) {
+            let end = collect_display_math_region(&lines, index);
+            let raw = lines[index..end].join("\n");
+            if cancelled.is_cancelled() {
+                return Err(anyhow!("export cancelled"));
+            }
+            if let Some(html) = render_display_math_region_html(&raw, theme) {
+                output.push_str(&slots.push_block(html));
+            } else {
+                output.push_str(&raw);
+            }
+            index = end;
+            continue;
+        }
+        let rewritten_line = rewrite_inline_math_line_with_slots(line, theme, cancelled, slots)?;
+        output.push_str(&rewritten_line);
+        index += 1;
+    }
+
+    Ok(output)
 }
 
 /// 导出解析器启用的 Markdown 扩展集，与 Live 编辑器上下标、删除线、表格、脚注及 YAML 元数据块对齐。
@@ -363,72 +461,4 @@ fn markdown_options() -> Options {
     options.insert(Options::ENABLE_SUBSCRIPT);
     options.insert(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
     options
-}
-
-fn rewrite_visible_comment_blocks(markdown: &str) -> String {
-    let lines = markdown.split('\n').collect::<Vec<_>>();
-    let mut rewritten = Vec::with_capacity(lines.len());
-    let mut index = 0;
-    let mut active_fence = CodeFenceState::default();
-    while index < lines.len() {
-        let line = lines[index];
-        if active_fence.consume_line(line) {
-            rewritten.push(line.to_owned());
-            index += 1;
-            continue;
-        }
-        if !is_root_comment_start(line) {
-            rewritten.push(line.to_owned());
-            index += 1;
-            continue;
-        }
-        let start = index;
-        while index < lines.len() && !lines[index].contains("-->") {
-            index += 1;
-        }
-        if index >= lines.len() {
-            rewritten.push(line.to_owned());
-            index = start + 1;
-            continue;
-        }
-        let raw = lines[start..=index].join("\n");
-        rewritten.push(format!(
-            "<pre class=\"vlt-comment\">{}{}</pre>",
-            VISIBLE_COMMENT_PREFIX,
-            general_purpose::STANDARD.encode(raw.as_bytes()),
-        ));
-        index += 1;
-    }
-    rewritten.join("\n")
-}
-
-const VISIBLE_COMMENT_PREFIX: &str = "gmark-comment:";
-
-fn restore_visible_comment_payloads(html: &str) -> String {
-    let mut output = String::with_capacity(html.len());
-    let mut cursor = 0;
-    while let Some(relative_start) = html[cursor..].find(VISIBLE_COMMENT_PREFIX) {
-        let start = cursor + relative_start;
-        output.push_str(&html[cursor..start]);
-        let payload_start = start + VISIBLE_COMMENT_PREFIX.len();
-        let end = html[payload_start..]
-            .find('<')
-            .map(|offset| payload_start + offset)
-            .unwrap_or(html.len());
-        let payload = &html[payload_start..end];
-        let Ok(decoded) = general_purpose::STANDARD.decode(payload) else {
-            output.push_str(VISIBLE_COMMENT_PREFIX);
-            cursor = payload_start;
-            continue;
-        };
-        let Ok(decoded) = String::from_utf8(decoded) else {
-            output.push_str(VISIBLE_COMMENT_PREFIX);
-            cursor = payload_start;
-            continue;
-        };
-        output.push_str(&escape_html(&decoded));
-        cursor = end;
-    }
-    output.push_str(&html[cursor..]);
-    output
 }

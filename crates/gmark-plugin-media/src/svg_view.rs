@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex};
 use gmark_config::WorkspaceSessionPaneViewState;
 use gmark_document_runtime::{
     DocumentEventSubscription, DocumentHandle, DocumentId, DocumentLease,
+    SaveStateCallbackRegistration,
 };
 use gmark_plugin_sdk::{NoticeLevel, PaneItemId};
 use gpui::*;
@@ -82,6 +83,7 @@ pub struct SvgPreviewView {
     pub(super) raster_generation: u64,
     pub(super) raster_task: Option<Task<()>>,
     pub(super) controller_events: Option<DocumentEventSubscription>,
+    pub(super) save_state_registration: Option<SaveStateCallbackRegistration>,
     pub(super) controller_event_task: Task<()>,
     pub(super) zoom: f32,
     pub(super) backdrop_mode: MediaBackdropMode,
@@ -218,6 +220,7 @@ impl SvgPreviewView {
             raster_generation: 0,
             raster_task: None,
             controller_events: None,
+            save_state_registration: None,
             controller_event_task: Task::ready(()),
             zoom: sanitize_zoom(restored.zoom),
             backdrop_mode: MediaBackdropMode::AutoChecker,

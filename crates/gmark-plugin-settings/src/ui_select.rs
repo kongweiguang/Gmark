@@ -1,11 +1,27 @@
 // @author kongweiguang
 
-//! 设置页共享下拉框：独占弹层、视口定位与外部点击隔离。
+//! 设置页共享下拉框：独占弹层、视口定位、外部点击隔离与按需文本测量缓存。
+//!
+//! 关键性能约束：
+//! - 关闭态绝不对所有选项执行 `shape_line`，仅在当前选中项变化时测量单个标签；
+//! - 展开态按 `(font_hash, font_size_bits, options_hash)` 记忆化 `max_label_width`，
+//!   并在展开首帧于渲染阶段完成计算，兼顾零重复排版与首帧精准对齐。
 
 use crate::state::SettingsView;
 use gmark_ui::theme::{SurfaceKind, Theme, workbench::ResolvedVisualPreferences};
 use gpui::{prelude::FluentBuilder, *};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+
+/// 单个下拉框的触发器边界及按需文本测量缓存。
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SelectMeasurement {
+    pub(crate) bounds: Bounds<Pixels>,
+    pub(crate) max_label_width: Pixels,
+    pub(crate) options_key: Option<(u64, u32)>,
+    pub(crate) active_key: Option<(u64, u32)>,
+}
 
 /// 选项保留稳定 slug，避免翻译变化破坏测试与定位。
 #[derive(Clone)]
@@ -17,11 +33,48 @@ pub(crate) struct SelectOption<T> {
 
 type OnSelect<T> = Rc<dyn Fn(T, &mut SettingsView, &mut Context<SettingsView>)>;
 
-/// 触发器与浮层共用同一帧的主题与材质偏好。
+/// 触发器与浮层共用同一帧的主题、窗口上下文与材质偏好。
 pub(crate) struct SelectAppearance<'a> {
     pub theme: &'a Theme,
     pub visual_prefs: ResolvedVisualPreferences,
     pub disabled: bool,
+    pub window: &'a Window,
+}
+
+fn measure_label_width(label: &str, font: &Font, font_size: Pixels, window: &Window) -> Pixels {
+    label
+        .split('\n')
+        .filter(|l| !l.is_empty())
+        .map(|line| {
+            window
+                .text_system()
+                .shape_line(
+                    line.to_owned().into(),
+                    font_size,
+                    &[TextRun {
+                        len: line.len(),
+                        font: font.clone(),
+                        color: Hsla::default(),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    }],
+                    None,
+                )
+                .width
+        })
+        .fold(px(0.0), Pixels::max)
+}
+
+fn hash_font_and_labels<T: Hash>(font: &Font, labels: impl Iterator<Item = T>) -> u64 {
+    let mut h = DefaultHasher::new();
+    font.family.hash(&mut h);
+    font.weight.hash(&mut h);
+    font.style.hash(&mut h);
+    for l in labels {
+        l.hash(&mut h);
+    }
+    h.finish()
 }
 
 /// 将触发器测量与浮层分开，避免滚动容器裁剪菜单或点击穿透。
@@ -38,6 +91,7 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
         theme,
         visual_prefs,
         disabled,
+        window,
     } = appearance;
     let wb = &theme.colors.workbench;
     let solid = wb.material(SurfaceKind::Solid, visual_prefs);
@@ -45,13 +99,49 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
     let is_open = !disabled && view.open_select_id() == Some(id);
     let label = options
         .iter()
-        .find(|opt| opt.value == selected)
-        .map(|opt| opt.label.clone())
+        .find(|o| o.value == selected)
+        .map(|o| o.label.clone())
         .unwrap_or_default();
     let selected_index = options
         .iter()
-        .position(|option| option.value == selected)
+        .position(|o| o.value == selected)
         .unwrap_or(0);
+
+    let font = window.text_style().font();
+    let font_size = rems(0.75).to_pixels(window.rem_size());
+    let font_bits = f32::from(font_size).to_bits();
+    let (bounds, max_label_width) = {
+        let mut store = view.select_bounds.borrow_mut();
+        let entry = store.entry(id.to_owned()).or_default();
+        if is_open {
+            let key = (
+                hash_font_and_labels(&font, options.iter().map(|o| o.label.as_ref())),
+                font_bits,
+            );
+            if entry.options_key != Some(key) {
+                entry.max_label_width = options
+                    .iter()
+                    .map(|o| measure_label_width(o.label.as_ref(), &font, font_size, window))
+                    .fold(px(0.0), Pixels::max);
+                entry.options_key = Some(key);
+                view.select_option_shapes
+                    .set(view.select_option_shapes.get() + options.len() as u64);
+            }
+        } else {
+            let key = (
+                hash_font_and_labels(&font, std::iter::once(label.as_ref())),
+                font_bits,
+            );
+            if entry.active_key != Some(key) {
+                let _ = measure_label_width(label.as_ref(), &font, font_size, window);
+                entry.active_key = Some(key);
+                view.select_active_shapes
+                    .set(view.select_active_shapes.get() + 1);
+            }
+        }
+        (entry.bounds, entry.max_label_width)
+    };
+
     let focus = {
         let mut map = view.select_focus.borrow_mut();
         let entry = map
@@ -61,47 +151,23 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
         *entry = updated.clone();
         updated
     };
-    let focus_on_click = focus.clone();
-    let keyboard_options = options.clone();
-    let keyboard_select = Rc::clone(&on_select);
+    let focus_click = focus.clone();
+    let kb_opts = options.clone();
+    let kb_select = Rc::clone(&on_select);
     let bounds_store = Rc::clone(&view.select_bounds);
-    let measure_labels: Vec<SharedString> = options.iter().map(|opt| opt.label.clone()).collect();
     let probe = canvas(
-        move |bounds, window, _| {
-            // 使用与菜单文本一致的字体和字号，避免按字符数误判中英文或宽字形。
-            let font = window.text_style().font();
-            let font_size = rems(0.75).to_pixels(window.rem_size());
-            let max_label_width = measure_labels
-                .iter()
-                .flat_map(|label| label.split('\n'))
-                .filter(|line| !line.is_empty())
-                .map(|line| {
-                    window
-                        .text_system()
-                        .shape_line(
-                            line.to_owned().into(),
-                            font_size,
-                            &[TextRun {
-                                len: line.len(),
-                                font: font.clone(),
-                                color: Hsla::default(),
-                                background_color: None,
-                                underline: None,
-                                strikethrough: None,
-                            }],
-                            None,
-                        )
-                        .width
-                })
-                .fold(px(0.0), Pixels::max);
+        move |b, _, _| {
             bounds_store
                 .borrow_mut()
-                .insert(id.to_owned(), (bounds, max_label_width));
+                .entry(id.to_owned())
+                .or_default()
+                .bounds = b;
         },
         |_, _, _, _| {},
     )
     .absolute()
     .inset_0();
+
     let mut trigger = div()
         .id(id)
         .debug_selector(move || id.to_owned())
@@ -121,20 +187,20 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
                 .cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
+                    cx.listener(move |this, _, w, cx| {
                         this.toggle_select(id, cx);
                         this.select_cursor = selected_index;
                         this.select_scroll.scroll_to_item(selected_index);
-                        window.focus(&focus_on_click, cx);
+                        w.focus(&focus_click, cx);
                         cx.stop_propagation();
                     }),
                 )
-                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, w, cx| {
                     let open = this.open_select_id() == Some(id);
-                    match event.keystroke.key.as_str() {
+                    match ev.keystroke.key.as_str() {
                         "tab" => {
                             this.close_select(cx);
-                            if event.keystroke.modifiers.shift
+                            if ev.keystroke.modifiers.shift
                                 && matches!(
                                     id,
                                     "settings-language-select"
@@ -142,17 +208,17 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
                                         | "settings-resource-insert"
                                 )
                             {
-                                window.focus(&this.search_input.focus_handle(cx), cx);
-                            } else if event.keystroke.modifiers.shift {
-                                window.focus_prev(cx);
+                                w.focus(&this.search_input.focus_handle(cx), cx);
+                            } else if ev.keystroke.modifiers.shift {
+                                w.focus_prev(cx);
                             } else {
-                                window.focus_next(cx);
+                                w.focus_next(cx);
                             }
                             cx.stop_propagation();
                         }
                         "enter" | "space" if open => {
-                            if let Some(option) = keyboard_options.get(this.select_cursor) {
-                                keyboard_select(option.value.clone(), this, cx);
+                            if let Some(opt) = kb_opts.get(this.select_cursor) {
+                                kb_select(opt.value.clone(), this, cx);
                             }
                             this.close_select(cx);
                             cx.stop_propagation();
@@ -163,9 +229,9 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
                             this.select_scroll.scroll_to_item(selected_index);
                             cx.stop_propagation();
                         }
-                        "down" | "up" if open && !keyboard_options.is_empty() => {
-                            this.select_cursor = if event.keystroke.key == "down" {
-                                (this.select_cursor + 1).min(keyboard_options.len() - 1)
+                        "down" | "up" if open && !kb_opts.is_empty() => {
+                            this.select_cursor = if ev.keystroke.key == "down" {
+                                (this.select_cursor + 1).min(kb_opts.len() - 1)
                             } else {
                                 this.select_cursor.saturating_sub(1)
                             };
@@ -205,50 +271,43 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
                 .flex_shrink_0()
                 .text_color(if disabled { wb.text_tertiary } else { wb.icon }),
         );
+
     if is_open {
-        let panel_selector = format!("{id}-panel");
-        let debug_panel = panel_selector.clone();
-        // 在上下空间中选择更宽裕的一侧，始终让触发器处于遮罩之上而非菜单下方。
-        let geometry = view.select_bounds.borrow().get(id).copied();
-        let viewport_width = (view.select_viewport.width - px(16.0)).max(px(0.0));
-        let (origin, panel_width, panel_height) = if let Some((bounds, max_label_width)) = geometry
-        {
-            // 包含边框、内边距、勾选图标和间距；较长菜单仅向左扩展。
-            let panel_width = (max_label_width + px(48.0))
+        let panel_sel = format!("{id}-panel");
+        let debug_panel = panel_sel.clone();
+        let vw = (view.select_viewport.width - px(16.0)).max(px(0.0));
+        let (origin, pw, ph) = if bounds.size.width > px(0.0) {
+            let pw = (max_label_width + px(48.0))
                 .max(bounds.size.width.max(px(148.0)))
                 .min(px(220.0))
-                .min(viewport_width)
+                .min(vw)
                 .min((bounds.right() - px(8.0)).max(px(0.0)));
-            let left = (bounds.right() - panel_width).max(px(8.0));
+            let left = (bounds.right() - pw).max(px(8.0));
             let above = (bounds.top() - px(10.0)).max(px(0.0));
             let below = (view.select_viewport.height - bounds.bottom() - px(10.0)).max(px(0.0));
             let desired = px(options.len() as f32 * 30.0 + 8.0);
             if below >= desired || below >= above {
                 (
                     point(left, bounds.bottom() + px(2.0)),
-                    panel_width,
+                    pw,
                     desired.min(below),
                 )
             } else {
-                let height = desired.min(above);
-                (
-                    point(left, bounds.top() - height - px(2.0)),
-                    panel_width,
-                    height,
-                )
+                let h = desired.min(above);
+                (point(left, bounds.top() - h - px(2.0)), pw, h)
             }
         } else {
             (
                 point(px(8.0), px(8.0)),
-                px(148.0).min(viewport_width),
+                px(148.0).min(vw),
                 (view.select_viewport.height - px(16.0)).max(px(0.0)),
             )
         };
         let mut panel = div()
-            .id(SharedString::from(panel_selector))
+            .id(SharedString::from(panel_sel))
             .debug_selector(move || debug_panel.clone())
-            .w(panel_width)
-            .h(panel_height)
+            .w(pw)
+            .h(ph)
             .overflow_y_scroll()
             .track_scroll(&view.select_scroll)
             .occlude()
@@ -269,12 +328,12 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
             let active = opt.value == selected;
             let select = Rc::clone(&on_select);
             let value = opt.value;
-            let selector = format!("{id}-opt-{}", opt.slug);
-            let debug = selector.clone();
+            let sel = format!("{id}-opt-{}", opt.slug);
+            let dbg = sel.clone();
             panel = panel.child(
                 div()
-                    .id(SharedString::from(selector))
-                    .debug_selector(move || debug.clone())
+                    .id(SharedString::from(sel))
+                    .debug_selector(move || dbg.clone())
                     .h(px(28.0))
                     .flex_shrink_0()
                     .px(px(8.0))
@@ -288,15 +347,15 @@ pub(crate) fn dropdown_select<T: Clone + PartialEq + 'static>(
                         elevated.background
                     })
                     .cursor_pointer()
-                    .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
-                        if *hovered && this.select_cursor != index {
+                    .on_hover(cx.listener(move |this, h: &bool, _, cx| {
+                        if *h && this.select_cursor != index {
                             this.select_cursor = index;
                             cx.notify();
                         }
                     }))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, _window, cx| {
+                        cx.listener(move |this, _, _, cx| {
                             select(value.clone(), this, cx);
                             this.close_select(cx);
                             cx.stop_propagation();

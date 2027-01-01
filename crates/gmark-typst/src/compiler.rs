@@ -6,10 +6,11 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use typst::World as _;
 use typst::WorldExt as _;
 use typst::diag::{Severity, SourceDiagnostic};
@@ -208,9 +209,72 @@ pub struct TypstPreviewLocation {
     pub y_pt: f32,
 }
 
+/// Minimum compiles within a single editing session before considering cache eviction.
+const COMEMO_SESSION_EVICT_INTERVAL: u64 = 32;
+/// Minimum cooldown between global `comemo::evict` sweeps so active tabs never thrash each other.
+const COMEMO_GLOBAL_EVICT_COOLDOWN: Duration = Duration::from_secs(30);
+/// Generous max age passed to `comemo::evict` so recently used sibling tabs stay warm.
+const COMEMO_EVICT_MAX_AGE: usize = 30;
+
+/// Global cooldown tracker paired with per-session compile counts to keep Typst's
+/// process-wide memoization cache bounded without cross-session thrashing.
+#[derive(Default)]
+struct ComemoEvictionState {
+    last_evicted_at: Option<Instant>,
+}
+
+impl ComemoEvictionState {
+    /// Returns `true` (and records `now`) only when the calling session hits its interval
+    /// and the global cooldown has elapsed.
+    fn should_evict(
+        &mut self,
+        session_compile_count: u64,
+        interval: u64,
+        cooldown: Duration,
+        now: Instant,
+    ) -> bool {
+        if interval == 0
+            || session_compile_count == 0
+            || !session_compile_count.is_multiple_of(interval)
+        {
+            return false;
+        }
+        if let Some(last) = self.last_evicted_at
+            && now.saturating_duration_since(last) < cooldown
+        {
+            return false;
+        }
+        self.last_evicted_at = Some(now);
+        true
+    }
+}
+
+fn maybe_evict_comemo(session_compile_count: u64) {
+    if session_compile_count == 0
+        || !session_compile_count.is_multiple_of(COMEMO_SESSION_EVICT_INTERVAL)
+    {
+        return;
+    }
+    static STATE: OnceLock<Mutex<ComemoEvictionState>> = OnceLock::new();
+    let mut guard = STATE
+        .get_or_init(|| Mutex::new(ComemoEvictionState::default()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if guard.should_evict(
+        session_compile_count,
+        COMEMO_SESSION_EVICT_INTERVAL,
+        COMEMO_GLOBAL_EVICT_COOLDOWN,
+        Instant::now(),
+    ) {
+        drop(guard);
+        typst::comemo::evict(COMEMO_EVICT_MAX_AGE);
+    }
+}
+
 /// Reusable compilation session that preserves Typst's incremental `Source` tree across edits.
 pub struct TypstCompilerSession {
     world: Arc<GmarkTypstWorld>,
+    compile_count: AtomicU64,
 }
 
 impl std::fmt::Debug for TypstCompilerSession {
@@ -253,6 +317,7 @@ impl TypstCompilerSession {
                 mode,
                 allowed,
             )),
+            compile_count: AtomicU64::new(0),
         }
     }
 
@@ -269,6 +334,7 @@ impl TypstCompilerSession {
                 mode,
                 cancelled,
             )),
+            compile_count: AtomicU64::new(0),
         }
     }
     /// Updates the in-memory shadow overlay for unsaved sibling `.typ` files inside the active
@@ -297,14 +363,20 @@ impl TypstCompilerSession {
     /// Compiles the current main source in this session.
     #[must_use]
     pub fn compile(&self) -> TypstCompileResult {
-        compile_with_world(Arc::clone(&self.world))
+        let result = compile_with_world(Arc::clone(&self.world));
+        let count = self.compile_count.fetch_add(1, Ordering::Relaxed) + 1;
+        maybe_evict_comemo(count);
+        result
     }
 
     /// Incrementally replaces the main source text and recompiles.
     #[must_use]
     pub fn update_and_compile(&self, new_source: &str) -> TypstCompileResult {
         self.world.update_main_source(new_source);
-        compile_with_world(Arc::clone(&self.world))
+        let result = compile_with_world(Arc::clone(&self.world));
+        let count = self.compile_count.fetch_add(1, Ordering::Relaxed) + 1;
+        maybe_evict_comemo(count);
+        result
     }
 }
 
@@ -354,8 +426,8 @@ fn compile_with_world(world: Arc<GmarkTypstWorld>) -> TypstCompileResult {
         }
     };
 
-    // Periodically evict stale comemo memoization entries so long editing sessions stay bounded.
-    typst::comemo::evict(10);
+    // One-shot compiles (`compile_document`) intentionally do not evict the global comemo
+    // cache so exports and thumbnails never thrash warm interactive editor sessions.
     result
 }
 
@@ -466,18 +538,65 @@ fn with_rendered_page_pixmap<T>(
     Ok(convert(pixmap.width(), pixmap.height(), pixmap.data()))
 }
 
-struct Sha256Hasher(Sha256);
+/// Fast, deterministic, endian-independent 64-bit hasher for Typst page-frame fingerprinting.
+///
+/// Replaces SHA-256 (which is cryptographically overkill and clones its full compression state
+/// per page) with 8-byte word mixing + FNV-1a prime + Murmur3 `fmix64` avalanche finalization.
+struct FrameContentHasher {
+    state: u64,
+    bytes_written: u64,
+}
 
-impl Hasher for Sha256Hasher {
-    fn finish(&self) -> u64 {
-        let digest = self.0.clone().finalize();
-        u64::from_le_bytes([
-            digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
-        ])
+impl FrameContentHasher {
+    const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+
+    const fn new() -> Self {
+        Self {
+            state: Self::OFFSET_BASIS,
+            bytes_written: 0,
+        }
     }
 
+    #[inline]
+    fn mix_word(&mut self, word: u64) {
+        self.state = (self.state ^ word)
+            .rotate_left(17)
+            .wrapping_mul(Self::PRIME);
+    }
+
+    /// MurmurHash3 64-bit finalizer (`fmix64`) for uniform bit distribution.
+    #[inline]
+    fn fmix64(mut value: u64) -> u64 {
+        value ^= value >> 33;
+        value = value.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        value ^= value >> 33;
+        value = value.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+        value ^= value >> 33;
+        value
+    }
+}
+
+impl Hasher for FrameContentHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        Self::fmix64(self.state ^ self.bytes_written)
+    }
+
+    #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        self.0.update(bytes);
+        self.bytes_written = self.bytes_written.wrapping_add(bytes.len() as u64);
+        let (chunks, remainder) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            self.mix_word(u64::from_le_bytes(*chunk));
+        }
+        if !remainder.is_empty() {
+            let mut tail = [0u8; 8];
+            tail[..remainder.len()].copy_from_slice(remainder);
+            self.mix_word(u64::from_le_bytes(tail));
+            // Fold remainder length so trailing zero bytes still produce distinct hashes.
+            self.mix_word(remainder.len() as u64);
+        }
     }
 }
 
@@ -488,7 +607,7 @@ fn extract_page_meta(document: &PagedDocument) -> Vec<TypstPageMeta> {
         .enumerate()
         .map(|(index, page)| {
             let size = page.frame.size();
-            let mut hasher = Sha256Hasher(Sha256::new());
+            let mut hasher = FrameContentHasher::new();
             page.hash(&mut hasher);
             TypstPageMeta {
                 index,
@@ -586,3 +705,7 @@ fn map_diagnostic(world: &GmarkTypstWorld, diag: &SourceDiagnostic) -> TypstDiag
         span_range,
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/compiler.rs"]
+mod tests;

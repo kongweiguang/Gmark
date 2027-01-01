@@ -8,13 +8,16 @@
 pub mod loader;
 pub mod render;
 pub mod text;
-mod worker;
+pub(crate) mod worker;
+
+pub use self::worker::{PDF_WORKER_POOL_SIZE, worker_pool_thread_count};
 
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 
 use self::text::{PageText, SearchMatch};
+use self::worker::EngineSession;
 
 /// 后台搜索请求快照，由 `PdfEngine::start_search` 写入共享状态。
 #[derive(Debug, Clone)]
@@ -242,6 +245,11 @@ pub enum PdfEvent {
         path: PathBuf,
         error: PdfLoadError,
     },
+    /// Fired when an open document changed on disk during idle recycle before refreshing metadata.
+    FileChanged {
+        doc: u64,
+        path: PathBuf,
+    },
     Tile {
         doc: u64,
         key: TileKey,
@@ -269,40 +277,46 @@ pub enum PdfEvent {
     },
 }
 
-/// 持有后台 PDFium 渲染线程控制权的前端调度句柄。
+/// 持有共享后台 PDFium 工作池会话的前端调度句柄。
 ///
-/// 所有操作仅更新共享状态并唤醒条件变量，绝不在调用线程阻塞等待 PDFium。
+/// 所有打开的 PDF 标签页复用固定大小的有界工作池，避免按标签页无限创建 OS 线程；
+/// 所有操作仅更新共享状态并唤醒工作池，绝不在调用线程阻塞等待 PDFium。
 pub struct PdfEngine {
     shared: Arc<(Mutex<SharedState>, Condvar)>,
+    session: Option<Arc<EngineSession>>,
     startup_error: Option<String>,
 }
 
 impl PdfEngine {
-    /// 启动独占的后台渲染线程，并通过 `emit` 回调向外推送异步事件。
+    /// 将新文档会话接入进程级共享 PDFium 工作池，并通过 `emit` 回调向外推送异步事件。
     ///
-    /// 若系统拒绝创建新线程，保留原因供视图显示失败及重试。
+    /// 若系统拒绝创建工作池线程，保留原因供视图显示失败及重试。
     #[must_use]
     pub fn spawn(emit: impl Fn(PdfEvent) + Send + 'static) -> Self {
         let shared = Arc::new((Mutex::new(SharedState::default()), Condvar::new()));
-        let worker_shared = Arc::clone(&shared);
-        let spawned = std::thread::Builder::new()
-            .name("gmark-pdf-engine".to_owned())
-            .spawn(move || {
-                worker::run_worker(worker_shared, emit);
-            });
-
-        let startup_error = spawned.err().map(|error| error.to_string());
-        if startup_error.is_some() {
-            let mut guard = shared
-                .0
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.shutdown = true;
-        }
-
-        Self {
-            shared,
-            startup_error,
+        match worker::ensure_worker_pool() {
+            Ok(_pool) => {
+                let session = EngineSession::new(Arc::clone(&shared), Box::new(emit));
+                Self {
+                    shared,
+                    session: Some(session),
+                    startup_error: None,
+                }
+            }
+            Err(error) => {
+                {
+                    let mut guard = shared
+                        .0
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    guard.shutdown = true;
+                }
+                Self {
+                    shared,
+                    session: None,
+                    startup_error: Some(error),
+                }
+            }
         }
     }
 
@@ -321,6 +335,7 @@ impl PdfEngine {
         };
         Self {
             shared: Arc::new((Mutex::new(state), Condvar::new())),
+            session: None,
             startup_error: Some("test worker startup failure".to_owned()),
         }
     }
@@ -330,7 +345,16 @@ impl PdfEngine {
     pub(crate) fn idle_for_test() -> Self {
         Self {
             shared: Arc::new((Mutex::new(SharedState::default()), Condvar::new())),
+            session: None,
             startup_error: None,
+        }
+    }
+
+    /// 唤醒共享工作池执行本会话的待处理任务；测试/失败句柄无会话时仅通知本地条件变量。
+    fn wake_worker(&self) {
+        self.shared.1.notify_all();
+        if let Some(session) = &self.session {
+            worker::enqueue_session(session);
         }
     }
 
@@ -347,7 +371,8 @@ impl PdfEngine {
         state.wanted = PdfWanted::default();
         state.wanted_version = state.wanted_version.wrapping_add(1);
         state.search = None;
-        self.shared.1.notify_all();
+        drop(state);
+        self.wake_worker();
         id
     }
 
@@ -360,7 +385,8 @@ impl PdfEngine {
         state.wanted_doc = doc;
         state.wanted = wanted;
         state.wanted_version = state.wanted_version.wrapping_add(1);
-        self.shared.1.notify_all();
+        drop(state);
+        self.wake_worker();
     }
 
     /// 切换 LCD 子像素文字渲染模式；变更时会触发后续瓦片重新光栅化。
@@ -371,7 +397,8 @@ impl PdfEngine {
         }
         state.lcd_text = enabled;
         state.lcd_version = state.lcd_version.wrapping_add(1);
-        self.shared.1.notify_all();
+        drop(state);
+        self.wake_worker();
     }
 
     /// 启动新的全文搜索任务（优先从 `from_page` 开始循环扫描），返回搜索任务 ID。
@@ -380,14 +407,18 @@ impl PdfEngine {
         let mut state = self.lock_state();
         state.next_search_id = state.next_search_id.saturating_add(1);
         let search_id = state.next_search_id;
-        if doc != 0 && doc == state.active_doc_id {
+        let should_wake = doc != 0 && doc == state.active_doc_id;
+        if should_wake {
             state.search = Some(SearchRequest {
                 doc,
                 search_id,
                 query,
                 from_page,
             });
-            self.shared.1.notify_all();
+        }
+        drop(state);
+        if should_wake {
+            self.wake_worker();
         }
         search_id
     }
@@ -395,12 +426,14 @@ impl PdfEngine {
     /// 取消当前进行中的全文搜索任务。
     pub fn cancel_search(&self) {
         let mut state = self.lock_state();
-        if state.search.take().is_some() {
-            self.shared.1.notify_all();
+        let changed = state.search.take().is_some();
+        drop(state);
+        if changed {
+            self.wake_worker();
         }
     }
 
-    /// 关闭当前打开的文档并释放 PDFium 文档与页缓存资源，但不退出后台线程。
+    /// 关闭当前打开的文档并释放 PDFium 文档与页缓存资源，但不退出共享工作池。
     pub fn close(&self) {
         let mut state = self.lock_state();
         state.pending_open = None;
@@ -410,7 +443,8 @@ impl PdfEngine {
         state.wanted = PdfWanted::default();
         state.wanted_version = state.wanted_version.wrapping_add(1);
         state.search = None;
-        self.shared.1.notify_all();
+        drop(state);
+        self.wake_worker();
     }
 
     /// 获取内部共享状态锁；即使历史持有者 panic 也安全恢复，避免级联崩溃。
@@ -420,12 +454,13 @@ impl PdfEngine {
 }
 
 impl Drop for PdfEngine {
-    /// 通知后台线程尽快退出并释放 PDFium 资源；不阻塞 `join` 以防拖慢 UI 关闭。
+    /// 通知共享工作池尽快释放该会话持有的 PDFium 资源；不阻塞 `join` 以防拖慢 UI 关闭。
     fn drop(&mut self) {
         let mut state = self.lock_state();
         state.shutdown = true;
         state.pending_open = None;
         state.search = None;
-        self.shared.1.notify_all();
+        drop(state);
+        self.wake_worker();
     }
 }

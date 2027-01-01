@@ -2,14 +2,17 @@
 
 //! 设置页编辑器字体回退链与系统字体选择器状态操作。
 //!
-//! 从 `state.rs` 拆出以满足单文件 800 行质量门禁，集中维护字体栈归一化、去重排序、
-//! 超限警示与选择器开关生命周期。
+//! 系统字体枚举在后台线程池异步执行，避免阻塞 GPUI 首帧/交互渲染线程；
+//! `has_font_family` 查询按小写字体名记忆化，避免每帧重复穿透 DirectWrite/CoreText。
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use gmark_application::settings::EditorFontStack;
 use gmark_plugin_sdk::NoticeLevel;
-use gpui::{Context, Focusable as _, ScrollStrategy, SharedString, Window};
+use gpui::{
+    AppContext as _, Context, Focusable as _, ScrollStrategy, SharedString, TextSystem, Window,
+};
 
 use crate::i18n::SettingsI18n;
 use crate::state::SettingsView;
@@ -32,17 +35,52 @@ pub(crate) fn normalize_installed_font_names(names: Vec<String>) -> Vec<SharedSt
 }
 
 impl SettingsView {
-    /// 仅在字体选择器首次打开或显式调用时懒加载系统已安装字体列表，避免拖慢设置页首屏打开。
-    pub(crate) fn ensure_installed_fonts_loaded(&mut self, window: &Window) {
-        if self.installed_fonts_cache.is_none() {
-            let fonts = normalize_installed_font_names(window.text_system().all_font_names());
-            self.installed_fonts_cache = Some(fonts);
+    /// 异步触发系统已安装字体枚举（单飞），避免在 UI 线程同步阻塞遍历操作系统字体目录。
+    pub(crate) fn ensure_installed_fonts_loaded(&mut self, cx: &mut Context<Self>) {
+        if self.installed_fonts_cache.is_some() || self.installed_fonts_loading {
+            return;
         }
+        self.installed_fonts_loading = true;
+        let text_system = Arc::clone(cx.text_system());
+        self.installed_fonts_task = Some(cx.spawn(async move |this, cx| {
+            let fonts = cx
+                .background_spawn(async move {
+                    normalize_installed_font_names(text_system.all_font_names())
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.installed_fonts_loading = false;
+                view.installed_fonts_task = None;
+                if view.installed_fonts_cache.is_none() {
+                    view.installed_fonts_cache = Some(fonts);
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// 记忆化查询指定字体族是否存在于系统字体系统中（按 ASCII 小写归一化键缓存）。
+    pub(crate) fn has_font_family_cached(
+        &self,
+        family: &str,
+        text_system: &Arc<TextSystem>,
+    ) -> bool {
+        let key = family.to_ascii_lowercase();
+        if let Some(&cached) = self.font_family_exists_cache.borrow().get(&key) {
+            return cached;
+        }
+        let exists = text_system.has_font_family(family);
+        self.font_family_exists_cache
+            .borrow_mut()
+            .insert(key, exists);
+        exists
     }
 
     /// 仅供集成测试注入模拟已安装字体列表，避免依赖宿主操作系统字体环境。
     #[doc(hidden)]
     pub fn set_installed_fonts_for_test(&mut self, fonts: Vec<SharedString>) {
+        self.installed_fonts_loading = false;
+        self.installed_fonts_task = None;
         self.installed_fonts_cache = Some(fonts);
     }
 
@@ -157,13 +195,13 @@ impl SettingsView {
         }
     }
 
-    /// 展开或收起系统字体选择器面板；展开时懒加载字体列表并互斥关闭下拉浮层。
+    /// 展开或收起系统字体选择器面板；展开时异步触发字体列表加载并互斥关闭下拉浮层。
     pub(crate) fn toggle_font_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.font_picker_open {
             self.close_font_picker(cx);
             return;
         }
-        self.ensure_installed_fonts_loaded(window);
+        self.ensure_installed_fonts_loaded(cx);
         self.open_select_id = None;
         self.font_picker_open = true;
         self.font_picker_query.clear();

@@ -83,7 +83,9 @@ fn oversized_png_tiling_and_hostile_dimension_budgets_are_enforced() {
 
     let asset = load_image_preview_asset(&tall).expect("decode tall png");
     assert!(!asset.has_transparency);
-    let ImagePreviewContent::Tiled(rows) = asset.content;
+    let ImagePreviewContent::Tiled(rows) = asset.content else {
+        panic!("expected Tiled content for tall PNG");
+    };
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].height, IMAGE_PREVIEW_TILE_EDGE);
     assert_eq!(rows[1].height, 3);
@@ -336,4 +338,77 @@ async fn zoom_toolbar_focus_order_and_accessibility_degradation_work_in_window(
         after_ctrl_wheel_up > after_pinch,
         "Ctrl+wheel up (positive GPUI delta.y) must zoom in consistently with other views"
     );
+}
+
+#[test]
+fn normal_raster_images_use_direct_bgra_and_rotate_in_memory_without_png_roundtrip() {
+    use gmark_plugin_media::rotate_preview_asset_clockwise;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("direct_2x3.png");
+    let mut img = image::RgbaImage::new(2, 3);
+    img.put_pixel(0, 0, Rgba([255, 0, 0, 255])); // red top-left
+    img.put_pixel(1, 0, Rgba([0, 255, 0, 255])); // green top-right
+    img.put_pixel(0, 2, Rgba([0, 0, 255, 128])); // semi-transparent blue bottom-left
+    img.save(&path).expect("save png");
+
+    let asset = load_image_preview_asset(&path).expect("decode direct png");
+    assert_eq!((asset.width, asset.height), (2, 3));
+    assert!(asset.has_transparency);
+    assert_eq!(asset.format_label, Some("PNG"));
+    assert!(matches!(asset.content, ImagePreviewContent::Direct(_)));
+    assert!(asset.tile_source_ids().is_empty());
+
+    let rotated = rotate_preview_asset_clockwise(&asset).expect("rotate in memory");
+    assert_eq!((rotated.width, rotated.height), (3, 2));
+    assert!(rotated.has_transparency);
+    assert_eq!(rotated.format_label, Some("PNG"));
+    let ImagePreviewContent::Direct(rot_img) = rotated.content else {
+        panic!("expected Direct rotated image");
+    };
+    let raw = rot_img.as_bytes(0).expect("rotated BGRA bytes");
+    // Original (0, 2) -> rotated (0, 0) in 90° CW; BGRA order for RGBA [0, 0, 255, 128] is [255, 0, 0, 128].
+    assert_eq!(&raw[0..4], &[255, 0, 0, 128]);
+    // Original (0, 0) -> rotated (2, 0); BGRA order for red [255, 0, 0, 255] is [0, 0, 255, 255].
+    assert_eq!(&raw[8..12], &[0, 0, 255, 255]);
+    // Original (1, 0) -> rotated (2, 1); BGRA order for green [0, 255, 0, 255] is [0, 255, 0, 255].
+    assert_eq!(&raw[20..24], &[0, 255, 0, 255]);
+}
+
+/// Regression test for BUG-034: closing a tab mid-decode must not leak `IMAGE_ASSET_REFS` entries.
+#[test]
+fn image_asset_ref_guard_prevents_mid_decode_tab_close_leak() {
+    use gmark_plugin_media::{
+        ImageAssetKey, ImageAssetRefGuard, image_asset_entry_exists, image_asset_inflight_count,
+        image_asset_ref_count, register_image_asset_tiles,
+    };
+
+    let key = ImageAssetKey {
+        path: std::path::PathBuf::from("bug034-mid-decode.png"),
+        modified_nanos: Some(123),
+        file_len: Some(456),
+        reload_gen: 7,
+        rotation_quarters: 0,
+    };
+
+    let view_guard = ImageAssetRefGuard::acquire_view(key.clone());
+    let inflight_guard = ImageAssetRefGuard::acquire_inflight(key.clone());
+    assert_eq!(image_asset_ref_count(&key), 1);
+    assert_eq!(image_asset_inflight_count(&key), 1);
+    assert!(image_asset_entry_exists(&key));
+
+    // Close tab mid-decode: view ref drops to 0 immediately while inflight guard stays tracked.
+    drop(view_guard);
+    assert_eq!(image_asset_ref_count(&key), 0);
+    assert_eq!(image_asset_inflight_count(&key), 1);
+    assert!(image_asset_entry_exists(&key));
+
+    // Late tile registration after tab close must be ignored.
+    register_image_asset_tiles(&key, &[101, 102]);
+
+    // When the cancelled/finished decode future drops, the map entry is purged completely.
+    drop(inflight_guard);
+    assert_eq!(image_asset_ref_count(&key), 0);
+    assert_eq!(image_asset_inflight_count(&key), 0);
+    assert!(!image_asset_entry_exists(&key));
 }

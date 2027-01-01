@@ -6,12 +6,10 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
-#[cfg(windows)]
-use std::os::windows::fs::MetadataExt as _;
-
 use anyhow::{Context as _, anyhow};
 
 use crate::ExportCancellation;
+use crate::images::is_reparse_or_symlink;
 
 #[derive(Debug)]
 pub(crate) struct ExportAssetDirectory {
@@ -290,18 +288,9 @@ fn is_regular_asset_file(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_file() && !is_link_or_reparse_point(metadata)
 }
 
-/// Checks whether metadata represents a symlink or (on Windows) any reparse point.
+/// 复用 `images::is_reparse_or_symlink`，避免 Windows 11 上将 OneDrive/iCloud 云文件误判为重定向。
 fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-        metadata.file_type().is_symlink()
-            || (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
-    }
-    #[cfg(not(windows))]
-    {
-        metadata.file_type().is_symlink()
-    }
+    is_reparse_or_symlink(metadata)
 }
 
 fn unique_export_asset_path(directory: &Path, preferred_name: &str) -> anyhow::Result<PathBuf> {

@@ -2,8 +2,8 @@
 
 //! 设置页 3 大分组 × 10 分区导航模型、实时搜索过滤索引与主题色板预览解析。
 //!
-//! 所有分组归属、过滤和命中统计均为无副作用纯函数，便于测试直接验证
-//! 左上主体 + 左下系统分组架构、双语关键词匹配与主题色板解析。
+//! 静态设置项的搜索匹配直接复用 `search_index::SCHEMA_GROUPS` 单一事实源，
+//! 确保搜索命中结果与界面实际渲染项严格一致、零漂移。
 
 use std::collections::BTreeMap;
 
@@ -23,12 +23,9 @@ pub use gmark_ui::theme::{ThemePreviewSwatch, resolve_theme_swatch};
 
 use crate::hooks::SettingsPluginMetadata;
 use crate::i18n::{SettingsI18n, shortcut_category_label, shortcut_command_label};
-use crate::search_index::SEARCH_SPECS;
+use crate::search_index::{CustomGroupKind, GroupKind, SCHEMA_GROUPS, SettingGroupSchema};
 
 /// 设置页左侧导航栏的 3 大语义分组。
-///
-/// - `BasicsAndAppearance` 与 `DocumentsAndFormats` 构成左上方主体导航；
-/// - `SystemAndExtensions` 收口在左下方系统分组区，形成清晰层次与视觉锚点。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SettingsNavGroup {
     /// 分组 1：基础与外观（通用、外观与主题、工作区与状态栏）
@@ -241,7 +238,7 @@ pub fn matches_query(query: &str, haystacks: &[&str]) -> bool {
         .all(|token| lowered_haystack.contains(&token.to_ascii_lowercase()))
 }
 
-/// 统计当前搜索词在全部 10 个分区中命中的条目数（包括动态主题、样式、语言、片段、导出模板、快捷键与插件列表）。
+/// 统计当前搜索词在全部 10 个分区中命中的条目数（直接消费 `SCHEMA_GROUPS` 单一事实源 + 动态扩展项）。
 #[must_use]
 pub(crate) fn collect_matching_sections(
     query: &str,
@@ -257,16 +254,59 @@ pub(crate) fn collect_matching_sections(
         return counts;
     }
 
-    for spec in SEARCH_SPECS {
-        let label = i18n.text(spec.label_key);
-        let desc = i18n.text(spec.desc_key);
-        let nav = i18n.text(spec.section.nav_label_key());
-        let group = i18n.text(spec.section.nav_group().label_key());
-        if matches_query(
-            trimmed,
-            &[&label, &desc, &nav, &group, spec.keywords, spec.item_id],
-        ) {
-            *counts.entry(spec.section).or_insert(0) += 1;
+    for group in SCHEMA_GROUPS {
+        let nav = i18n.text(group.section.nav_label_key());
+        let nav_group = i18n.text(group.section.nav_group().label_key());
+        let group_title = i18n.text(group.title_key);
+        match group.kind {
+            GroupKind::Rows(rows) => {
+                for row in rows {
+                    if row_matches_in_index(
+                        trimmed,
+                        group,
+                        row,
+                        &group_title,
+                        &nav,
+                        &nav_group,
+                        i18n,
+                    ) {
+                        *counts.entry(group.section).or_insert(0) += 1;
+                    }
+                }
+            }
+            GroupKind::Custom(custom) => match custom {
+                CustomGroupKind::ThemeGallery => {
+                    let extra = i18n.text("group_theme_actions");
+                    if matches_query(
+                        trimmed,
+                        &[&group_title, &extra, group.group_keywords, &nav, &nav_group],
+                    ) {
+                        *counts.entry(group.section).or_insert(0) += 1;
+                    }
+                }
+                CustomGroupKind::MarkdownStyles => {
+                    let extra = i18n.text("group_style_preview");
+                    if matches_query(
+                        trimmed,
+                        &[&group_title, &extra, group.group_keywords, &nav, &nav_group],
+                    ) {
+                        *counts.entry(group.section).or_insert(0) += 1;
+                    }
+                }
+                CustomGroupKind::DeclarativeExtensions => {
+                    let desc = i18n.text("page_desc_plugins");
+                    if matches_query(
+                        trimmed,
+                        &[&group_title, &desc, group.group_keywords, &nav, &nav_group],
+                    ) {
+                        *counts.entry(group.section).or_insert(0) += 1;
+                    }
+                }
+                CustomGroupKind::ThemeDiagnostics
+                | CustomGroupKind::Shortcuts
+                | CustomGroupKind::PluginsDiagnostics
+                | CustomGroupKind::BuiltinPlugins => {}
+            },
         }
     }
 
@@ -369,4 +409,35 @@ pub(crate) fn collect_matching_sections(
     }
 
     counts
+}
+
+fn row_matches_in_index(
+    query: &str,
+    group: &SettingGroupSchema,
+    row: &crate::search_index::SettingRowSchema,
+    group_title: &str,
+    nav: &str,
+    nav_group: &str,
+    i18n: &SettingsI18n,
+) -> bool {
+    let label = i18n.text(row.label_key);
+    let desc = i18n.text(row.desc_key);
+    let (extra_group, extra_group_kw) = if row.group_searchable {
+        (group_title, group.group_keywords)
+    } else {
+        ("", "")
+    };
+    matches_query(
+        query,
+        &[
+            &label,
+            &desc,
+            extra_group,
+            extra_group_kw,
+            nav,
+            nav_group,
+            row.keywords,
+            row.item_id,
+        ],
+    )
 }

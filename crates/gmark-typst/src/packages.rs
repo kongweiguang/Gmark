@@ -2,6 +2,7 @@
 
 //! Typst 标准包目录解析与受限的官方包下载。
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{Cursor, Read};
 use std::path::{Component, Path, PathBuf};
@@ -15,14 +16,96 @@ use typst::syntax::package::{PackageManifest, PackageSpec};
 use typst_kit::packages::FsPackages;
 
 use super::sandbox::{
-    is_reparse_point, is_safe_virtual_segments, read_bounded_regular_file,
+    is_disallowed_reparse_point, is_safe_virtual_segments, read_bounded_regular_file,
     resolve_sandboxed_workspace_path_with_meta,
 };
 
 const MAX_ARCHIVE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_UNPACKED_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_ENTRIES: usize = 4096;
-static DOWNLOAD_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+type PackageKey = (String, String, String);
+
+struct PackageLockEntry {
+    lock: Arc<Mutex<()>>,
+    waiters: usize,
+}
+
+/// Self-pruning per-package singleflight lock table so concurrent downloads of distinct
+/// `@preview` packages never block one another, while duplicate requests for the same
+/// package serialize cleanly and leave zero idle entries in memory.
+#[derive(Default)]
+struct PackageLockTable {
+    entries: Mutex<HashMap<PackageKey, PackageLockEntry>>,
+}
+
+impl PackageLockTable {
+    fn acquire(&self, key: PackageKey) -> Arc<Mutex<()>> {
+        let mut map = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let entry = map.entry(key).or_insert_with(|| PackageLockEntry {
+            lock: Arc::new(Mutex::new(())),
+            waiters: 0,
+        });
+        entry.waiters = entry.waiters.saturating_add(1);
+        Arc::clone(&entry.lock)
+    }
+
+    fn release(&self, key: &PackageKey) {
+        let mut map = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = map.get_mut(key) {
+            entry.waiters = entry.waiters.saturating_sub(1);
+            if entry.waiters == 0 {
+                map.remove(key);
+            }
+        }
+    }
+
+    fn with_lock<T>(&self, spec: &PackageSpec, f: impl FnOnce() -> T) -> T {
+        let key = (
+            spec.namespace.to_string(),
+            spec.name.to_string(),
+            spec.version.to_string(),
+        );
+        let lock = self.acquire(key.clone());
+        let _cleanup = PackageLockCleanup { table: self, key };
+        let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        f()
+    }
+
+    #[cfg(test)]
+    fn active_entry_count(&self) -> usize {
+        self.entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len()
+    }
+}
+
+/// Decrements the waiter count and removes idle entries on normal return or panic unwind
+/// (declared before `_guard` so the mutex unlocks first).
+struct PackageLockCleanup<'a> {
+    table: &'a PackageLockTable,
+    key: PackageKey,
+}
+
+impl Drop for PackageLockCleanup<'_> {
+    fn drop(&mut self) {
+        self.table.release(&self.key);
+    }
+}
+
+fn with_package_lock<T>(spec: &PackageSpec, f: impl FnOnce() -> T) -> T {
+    static PACKAGE_LOCKS: OnceLock<PackageLockTable> = OnceLock::new();
+    PACKAGE_LOCKS
+        .get_or_init(PackageLockTable::default)
+        .with_lock(spec, f)
+}
 
 /// 预览使用允许标志，导出使用取消标志；两者共享相同下载检查路径。
 pub(crate) enum PackagePermission {
@@ -83,25 +166,23 @@ impl Packages {
                 "Typst package cache directory is unavailable"
             )))
         })?;
-        let _guard = DOWNLOAD_LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(path) = self.find_local(spec)? {
-            return Ok(path);
-        }
-        self.check_permission()?;
-        prepare_cache_parent(cache.path(), spec)?;
-        let bytes = download(spec, &self.allow_download)?;
-        cache.store(spec, |directory| {
-            unpack(&bytes, directory)?;
-            validate_manifest(directory, spec)?;
-            self.check_permission()
-        })?;
-        self.find_local(spec)?.ok_or_else(|| {
-            PackageError::Other(Some(eco_format!(
-                "downloaded package {spec} is unavailable in the cache"
-            )))
+        with_package_lock(spec, || {
+            if let Some(path) = self.find_local(spec)? {
+                return Ok(path);
+            }
+            self.check_permission()?;
+            prepare_cache_parent(cache.path(), spec)?;
+            let bytes = download(spec, &self.allow_download)?;
+            cache.store(spec, |directory| {
+                unpack(&bytes, directory)?;
+                validate_manifest(directory, spec)?;
+                self.check_permission()
+            })?;
+            self.find_local(spec)?.ok_or_else(|| {
+                PackageError::Other(Some(eco_format!(
+                    "downloaded package {spec} is unavailable in the cache"
+                )))
+            })
         })
     }
 
@@ -176,7 +257,7 @@ fn prepare_cache_parent(base: &Path, spec: &PackageSpec) -> PackageResult<()> {
     package_parent(base, spec)?;
     fs::create_dir_all(base).map_err(package_io)?;
     let metadata = fs::symlink_metadata(base).map_err(package_io)?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() || is_reparse_point(&metadata) {
+    if !metadata.is_dir() || is_disallowed_reparse_point(base, &metadata) {
         return Err(PackageError::Other(Some(eco_format!(
             "unsafe package cache directory"
         ))));
@@ -190,7 +271,7 @@ fn prepare_cache_parent(base: &Path, spec: &PackageSpec) -> PackageResult<()> {
             Err(error) => return Err(package_io(error)),
         }
         let metadata = fs::symlink_metadata(&path).map_err(package_io)?;
-        if !metadata.is_dir() || metadata.file_type().is_symlink() || is_reparse_point(&metadata) {
+        if !metadata.is_dir() || is_disallowed_reparse_point(&path, &metadata) {
             return Err(PackageError::Other(Some(eco_format!(
                 "unsafe package directory: {}",
                 path.display()
@@ -214,7 +295,7 @@ fn checked_package_root(base: &Path, spec: &PackageSpec) -> PackageResult<Option
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(package_io(error)),
         };
-        if !meta.is_dir() || meta.file_type().is_symlink() || is_reparse_point(&meta) {
+        if !meta.is_dir() || is_disallowed_reparse_point(path, &meta) {
             return Err(PackageError::Other(Some(eco_format!(
                 "unsafe package directory: {}",
                 path.display()

@@ -4,9 +4,9 @@
 //!
 //! 将 `edit_generation` / `saved_generation` 与最新 `AppPreferences` 快照收敛到共享互斥状态，
 //! 并使用独立的串行写锁保证：
-//! - 正常防抖后台写盘与关闭/销毁时的同步 flush 永不并发竞态或乱序覆盖磁盘；
-//! - 在 250ms 防抖等待窗口内或前一次写盘在途期间关闭设置标签页/窗口时，
-//!   只要仍有未落盘的新编辑，必然将最新快照安全串行落盘且不泄漏后台任务。
+//! - 正常防抖后台写盘与关闭/销毁时的刷新永不并发竞态或乱序覆盖磁盘；
+//! - 写盘失败期间若有新编辑抵达，绝不把新代次搁浅（立即以最新快照继续追写重试）；
+//! - 仅在存在尚未尝试的新代次时才执行关闭收尾刷盘，避免无谓的后台任务或 I/O。
 
 use std::sync::Mutex;
 
@@ -22,7 +22,7 @@ struct AutosaveSharedState {
     latest_preferences: AppPreferences,
 }
 
-/// 跨异步防抖任务与同步关闭收尾路径共享的单飞串行落盘协调器。
+/// 跨异步防抖任务与关闭收尾路径共享的单飞串行落盘协调器。
 pub(crate) struct AutosaveCoordinator {
     persist: PersistPreferencesCallback,
     /// 严格外层锁：仅保护磁盘写盘临界区，绝不在持有 `state` 锁时获取，杜绝死锁。
@@ -69,15 +69,24 @@ impl AutosaveCoordinator {
         self.lock_state().saved_generation
     }
 
+    /// 判断当前是否仍存在尚未落盘且未被标记为失败的较新代次。
+    #[must_use]
+    pub(crate) fn has_unattempted_edit(&self) -> bool {
+        let state = self.lock_state();
+        state.saved_generation != state.edit_generation
+            && state.last_failed_generation != Some(state.edit_generation)
+    }
+
     /// 允许显式重试（如用户按 `Ctrl+S` 强制刷盘）清除上次失败标记。
     pub(crate) fn clear_failed_marker(&self) {
         self.lock_state().last_failed_generation = None;
     }
 
-    /// 串行追写所有待落盘代次，直到 `saved_generation == edit_generation` 或遇到持久化错误。
+    /// 串行追写所有待落盘代次，直到 `saved_generation == edit_generation` 或当前最新代次失败。
     ///
-    /// 可安全在后台线程或同步收尾路径调用：`write_lock` 保证任意时刻至多一个 `persist` 在执行，
-    /// 若写盘期间又收到新编辑，本循环会自动追写最新快照而不乱序覆盖。
+    /// 可安全在后台线程或同步收尾路径调用：`write_lock` 保证任意时刻至多一个 `persist` 在执行。
+    /// 若某次失败的写盘在途期间又收到新编辑（`edit_generation != target_generation`），
+    /// 本循环会跳过旧失败标记并立即以最新快照重试，确保较新编辑永不搁浅。
     pub(crate) fn drain_pending_writes(&self) -> Result<u64, String> {
         {
             let state = self.lock_state();
@@ -104,10 +113,16 @@ impl AutosaveCoordinator {
                 Ok(()) => {
                     let mut state = self.lock_state();
                     state.saved_generation = target_generation;
-                    state.last_failed_generation = None;
+                    if state.last_failed_generation == Some(target_generation) {
+                        state.last_failed_generation = None;
+                    }
                 }
                 Err(error) => {
                     let mut state = self.lock_state();
+                    if state.edit_generation != target_generation {
+                        // 在途失败期间已有新编辑抵达：丢弃过期错误并立即追写最新代次。
+                        continue;
+                    }
                     state.last_failed_generation = Some(target_generation);
                     return Err(error.to_string());
                 }
@@ -115,17 +130,9 @@ impl AutosaveCoordinator {
         }
     }
 
-    /// 在设置标签页卸载（`detach_state`）或视图销毁（`Drop`）时执行兜底同步刷盘。
-    ///
-    /// 若仍有未尝试落盘的新编辑，则等待在途写盘完成并串行落盘最新快照；
-    /// 若当前代次已成功落盘或已失败且无新编辑，则直接快速返回。
+    /// 在关闭收尾时追写尚未尝试落盘的新编辑；已成功或已失败且无新编辑时快速返回。
     pub(crate) fn flush_on_close(&self) {
-        let should_flush = {
-            let state = self.lock_state();
-            state.saved_generation != state.edit_generation
-                && state.last_failed_generation != Some(state.edit_generation)
-        };
-        if !should_flush {
+        if !self.has_unattempted_edit() {
             return;
         }
         if let Err(error) = self.drain_pending_writes() {
@@ -139,3 +146,7 @@ impl AutosaveCoordinator {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/autosave.rs"]
+mod tests;

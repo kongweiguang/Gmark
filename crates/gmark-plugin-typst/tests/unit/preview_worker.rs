@@ -82,3 +82,51 @@ fn policy_changes_and_shutdown_revoke_running_permission() {
     worker.shutdown();
     assert!(!third.load(Ordering::Acquire));
 }
+
+/// 验证协作式关闭能够及时回收工作线程且不在关闭后继续派发事件。
+#[test]
+fn shutdown_and_join_reclaims_idle_worker_cleanly() {
+    let mut worker = TypstWorker::spawn_with_debounce(Duration::from_millis(20), |_| {});
+    assert!(worker.thread.is_some());
+    assert!(worker.shutdown_and_join(Duration::from_secs(2)));
+    assert!(worker.thread.is_none());
+    assert!(lock_shared(&worker.shared).worker_exited);
+    // Repeated calls are idempotent.
+    assert!(worker.shutdown_and_join(Duration::from_millis(50)));
+}
+
+/// 后台步骤阻塞时有界等待必须按时返回而不卡死调用线程，放行后仍可正常退出且不补发事件。
+#[test]
+fn shutdown_and_join_bounds_wait_and_suppresses_post_shutdown_events() {
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let (compiled_tx, compiled_rx) = std::sync::mpsc::channel();
+    let once = AtomicBool::new(true);
+
+    let mut worker = TypstWorker::spawn_with_debounce(Duration::ZERO, move |event| match event {
+        TypstWorkerEvent::CompileStarted { .. } if once.swap(false, Ordering::AcqRel) => {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+        }
+        TypstWorkerEvent::Compiled { revision, .. } => {
+            let _ = compiled_tx.send(revision);
+        }
+        _ => {}
+    });
+
+    worker.submit_compile_immediate(1, "= Slow".into(), None, None);
+    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    // Short bounded timeout returns false without hanging UI thread.
+    assert!(!worker.shutdown_and_join(Duration::from_millis(30)));
+    assert!(worker.shutdown_flag.load(Ordering::Acquire));
+
+    // Unblocking lets the worker exit promptly and suppresses Compiled emission.
+    release_tx.send(()).unwrap();
+    assert!(worker.shutdown_and_join(Duration::from_secs(5)));
+    assert!(
+        compiled_rx
+            .recv_timeout(Duration::from_millis(100))
+            .is_err()
+    );
+}

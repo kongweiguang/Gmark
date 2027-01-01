@@ -4,10 +4,11 @@
 //!
 //! - 任意控件变更后立即同步应用至运行态（主题/样式/语言/编辑器设置/无障碍），实现分屏实时预览；
 //! - 当全局 `PreferencesStore` 已挂载时，统一委托该权威协调器执行防抖单飞 CAS 落盘；
-//! - 独立无头测试未挂载 `PreferencesStore` 时，平滑回退至内置 `AutosaveCoordinator`。
+//! - 独立无头测试未挂载 `PreferencesStore` 时，平滑回退至内置 `AutosaveCoordinator`，
+//!   并在失败与并发编辑竞争时持续追写最新代次、在 `Drop` 时转交后台线程池非阻塞刷盘。
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,7 +18,9 @@ use gmark_application::settings::{
     normalize_editor_content_width, normalize_editor_font_family,
     normalize_editor_line_height_percent,
 };
-use gmark_config::{AppPreferences, NewFileFormatPreference, PackKey, PackKind};
+use gmark_config::{
+    AppPreferences, NewFileFormatPreference, OPEN_FAILURE_PLUGIN_ID, PackKey, PackKind,
+};
 use gmark_plugin_sdk::{NoticeLevel, PaneItemId};
 use gmark_ui::{
     actions::ShortcutPlatform,
@@ -30,8 +33,8 @@ use gmark_ui::{
     theme::{ThemeFamily, ThemeManager, ThemeSummary},
 };
 use gpui::{
-    App, AppContext as _, BorrowAppContext as _, Bounds, Context, Entity, FocusHandle, Focusable,
-    Pixels, ScrollHandle, ScrollStrategy, SharedString, Size, Subscription, Task,
+    App, AppContext as _, BackgroundExecutor, BorrowAppContext as _, Context, Entity, FocusHandle,
+    Focusable, Pixels, ScrollHandle, ScrollStrategy, SharedString, Size, Subscription, Task,
     UniformListScrollHandle, Window, prelude::*, px, svg,
 };
 
@@ -39,12 +42,16 @@ use crate::autosave::AutosaveCoordinator;
 use crate::hooks::SettingsHostHooks;
 use crate::i18n::SettingsI18n;
 use crate::model::{SettingsSection, collect_matching_sections};
+use crate::ui_select::SelectMeasurement;
 
 /// 默认防抖自动落盘延迟（250ms），兼顾快速连点合并与及时持久化。
 pub const DEFAULT_AUTOSAVE_DEBOUNCE: Duration = Duration::from_millis(250);
 
-/// 每个触发器在布局时记录自身边界和最宽选项，供浮层定位。
-type SelectMeasurements = BTreeMap<String, (Bounds<Pixels>, Pixels)>;
+/// 插件深链跳转临时高亮持续时长。
+const PLUGIN_HIGHLIGHT_DURATION: Duration = Duration::from_secs(2);
+
+/// 每个触发器在布局/渲染时记录自身边界和按需测量的文本宽度，供浮层定位与零重复排版。
+type SelectMeasurements = BTreeMap<String, SelectMeasurement>;
 
 /// 工作台标签页内设置主视图实体。
 pub struct SettingsView {
@@ -56,9 +63,15 @@ pub struct SettingsView {
     pub(crate) open_select_id: Option<SharedString>,
     pub(crate) select_bounds: Rc<RefCell<SelectMeasurements>>,
     pub(crate) select_focus: RefCell<BTreeMap<String, FocusHandle>>,
+    pub(crate) select_option_shapes: Cell<u64>,
+    pub(crate) select_active_shapes: Cell<u64>,
     pub(crate) select_cursor: usize,
     pub(crate) select_scroll: ScrollHandle,
     pub(crate) select_viewport: Size<Pixels>,
+    pub(crate) content_scroll_handle: ScrollHandle,
+    pub(crate) highlighted_plugin_id: Option<SharedString>,
+    pub(crate) pending_scroll_to_plugin: Rc<RefCell<Option<SharedString>>>,
+    highlight_clear_task: Option<Task<()>>,
     pub(crate) shortcut_platform: ShortcutPlatform,
     pub(crate) search_input: Entity<TextInput>,
     pub(crate) search_query: String,
@@ -68,6 +81,9 @@ pub struct SettingsView {
     pub(crate) font_picker_query: String,
     pub(crate) font_picker_scroll_handle: UniformListScrollHandle,
     pub(crate) installed_fonts_cache: Option<Vec<SharedString>>,
+    pub(crate) installed_fonts_loading: bool,
+    pub(crate) installed_fonts_task: Option<Task<()>>,
+    pub(crate) font_family_exists_cache: RefCell<HashMap<String, bool>>,
     pub(crate) max_resident_input: Entity<TextInput>,
     pub(crate) last_theme_reload_generation: Option<u64>,
     pub(crate) last_i18n_reload_generation: Option<u64>,
@@ -83,8 +99,10 @@ pub struct SettingsView {
     pub(crate) status_notice: Option<(NoticeLevel, SharedString)>,
     pub(crate) save_error: Option<SharedString>,
     preferences_flush_handle: Option<PreferencesFlushHandle>,
+    background_executor: BackgroundExecutor,
     autosave: Arc<AutosaveCoordinator>,
     save_in_flight: bool,
+    autosave_rerun_requested: bool,
     autosave_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -263,6 +281,7 @@ impl SettingsView {
 
         subscriptions.extend(Self::register_global_observers(cx));
 
+        let background_executor = cx.background_executor().clone();
         let autosave = Arc::new(AutosaveCoordinator::new(
             initial_preferences.clone(),
             hooks.persist_preferences.clone(),
@@ -277,9 +296,15 @@ impl SettingsView {
             open_select_id: None,
             select_bounds: Rc::new(RefCell::new(BTreeMap::new())),
             select_focus: RefCell::new(BTreeMap::new()),
+            select_option_shapes: Cell::new(0),
+            select_active_shapes: Cell::new(0),
             select_cursor: 0,
             select_scroll: ScrollHandle::new(),
             select_viewport: gpui::size(gpui::px(0.0), gpui::px(0.0)),
+            content_scroll_handle: ScrollHandle::new(),
+            highlighted_plugin_id: None,
+            pending_scroll_to_plugin: Rc::new(RefCell::new(None)),
+            highlight_clear_task: None,
             shortcut_platform: ShortcutPlatform::current(),
             search_input,
             search_query: String::new(),
@@ -289,6 +314,9 @@ impl SettingsView {
             font_picker_query: String::new(),
             font_picker_scroll_handle: UniformListScrollHandle::new(),
             installed_fonts_cache: None,
+            installed_fonts_loading: false,
+            installed_fonts_task: None,
+            font_family_exists_cache: RefCell::new(HashMap::new()),
             max_resident_input,
             last_theme_reload_generation,
             last_i18n_reload_generation,
@@ -304,8 +332,10 @@ impl SettingsView {
             status_notice: None,
             save_error,
             preferences_flush_handle,
+            background_executor,
             autosave,
             save_in_flight: false,
+            autosave_rerun_requested: false,
             autosave_task: None,
             _subscriptions: subscriptions,
         }
@@ -355,32 +385,95 @@ impl SettingsView {
     pub const fn is_plugin_diagnostics_expanded(&self) -> bool {
         self.plugin_diagnostics_expanded
     }
+    /// 返回当前因深链跳转而处于临时高亮状态的插件 ID。
+    #[must_use]
+    pub fn highlighted_plugin_id(&self) -> Option<&str> {
+        self.highlighted_plugin_id.as_deref()
+    }
+    /// 返回尚未消费的深链滚动目标插件 ID（供测试验证滚动请求与消费闭环）。
+    #[must_use]
+    pub fn pending_plugin_scroll_id(&self) -> Option<String> {
+        self.pending_scroll_to_plugin
+            .borrow()
+            .as_ref()
+            .map(|id| id.to_string())
+    }
+    /// 仅供性能回归测试读取下拉框累计文本测量次数 `(active_shapes, option_shapes)`。
+    #[doc(hidden)]
+    #[must_use]
+    pub fn select_shape_counts(&self) -> (u64, u64) {
+        (
+            self.select_active_shapes.get(),
+            self.select_option_shapes.get(),
+        )
+    }
 
-    /// 切换左侧激活分区并取消未确认的重置或删除提示。
+    /// 仅供测试读取当前是否正在异步枚举系统字体。
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn is_loading_installed_fonts(&self) -> bool {
+        self.installed_fonts_loading
+    }
+
+    /// 仅供测试确认异步系统字体枚举已填充缓存。
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn has_installed_fonts_cache(&self) -> bool {
+        self.installed_fonts_cache.is_some()
+    }
+
+    /// 切换左侧激活分区并取消未确认的重置、删除提示或插件高亮。
     pub fn select_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.open_select_id = None;
         self.reset_font_picker_state(cx);
         self.active_section = section;
         self.confirm_reset_pending = false;
         self.pending_delete_pack = None;
+        self.clear_plugin_highlight();
         cx.notify();
     }
 
-    /// 切换至「插件与扩展」分区并清空搜索词，供宿主错误提示或命令面板直达插件管理。
+    /// 切换至「插件与扩展」分区、清空搜索词，并对匹配的可见插件执行滚动定位与临时高亮。
     pub fn focus_plugin_section(&mut self, plugin_id: Option<&str>, cx: &mut Context<Self>) {
-        let _ = plugin_id;
         self.open_select_id = None;
         self.reset_font_picker_state(cx);
         self.active_section = SettingsSection::Plugins;
         self.confirm_reset_pending = false;
         self.pending_delete_pack = None;
+        self.clear_plugin_highlight();
         if !self.search_query.is_empty() {
             self.search_query.clear();
             self.search_input.update(cx, |input, cx| {
                 input.set_text("", cx);
             });
         }
+        if let Some(target_id) = plugin_id.map(str::trim).filter(|id| !id.is_empty())
+            && self.hooks.plugins.iter().any(|plugin| {
+                plugin.id.as_ref() == target_id && plugin.id.as_ref() != OPEN_FAILURE_PLUGIN_ID
+            })
+        {
+            let target = SharedString::from(target_id.to_owned());
+            self.highlighted_plugin_id = Some(target.clone());
+            *self.pending_scroll_to_plugin.borrow_mut() = Some(target.clone());
+            self.highlight_clear_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(PLUGIN_HIGHLIGHT_DURATION)
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    if view.highlighted_plugin_id.as_ref() == Some(&target) {
+                        view.highlighted_plugin_id = None;
+                        cx.notify();
+                    }
+                });
+            }));
+        }
         cx.notify();
+    }
+
+    fn clear_plugin_highlight(&mut self) {
+        self.highlighted_plugin_id = None;
+        *self.pending_scroll_to_plugin.borrow_mut() = None;
+        self.highlight_clear_task = None;
     }
 
     /// 返回当前快捷键速查表预览的目标平台（默认为本机平台）。
@@ -472,9 +565,6 @@ impl SettingsView {
     }
 
     /// 唯一偏好变更入口：立即同步运行态，并经 `PreferencesStore` 或后备协调器防抖落盘。
-    ///
-    /// 当全局 `PreferencesStore` 已挂载时，直接把字段级 `mutate` 闭包交给权威存储执行，
-    /// 避免整份快照覆写冲掉并发修改（如另一设置标签页或 `recent_editing_commands`）。
     pub fn mutate_preferences(
         &mut self,
         mutate: impl FnOnce(&mut AppPreferences),
@@ -553,10 +643,14 @@ impl SettingsView {
         if self.autosave.saved_generation() == self.autosave.edit_generation() {
             return;
         }
+        if self.save_in_flight {
+            self.autosave_rerun_requested = true;
+            return;
+        }
         self.schedule_autosave(Duration::ZERO, cx);
     }
 
-    /// 在关闭或卸载设置页前同步串行刷盘，确保未到期防抖或写盘在途期间的最新编辑永不丢失。
+    /// 在显式关闭标签页前同步串行刷盘，确保未到期防抖或写盘在途期间的最新编辑永不丢失。
     pub fn flush_pending_save_on_close(&self) {
         if let Some(handle) = &self.preferences_flush_handle {
             let _ = handle.flush_now();
@@ -565,8 +659,32 @@ impl SettingsView {
         }
     }
 
+    /// 将 `Drop` 收尾刷盘转交给后台执行器，绝不在 UI 线程同步阻塞等待磁盘 I/O 或写锁。
+    fn schedule_flush_off_ui_thread(&self) {
+        if let Some(handle) = self.preferences_flush_handle.clone() {
+            if !handle.has_dirty() {
+                return;
+            }
+            self.background_executor
+                .spawn(async move {
+                    if let Err(error) = handle.flush_now() {
+                        eprintln!("failed to flush preferences store on drop: {error}");
+                    }
+                })
+                .detach();
+        } else if self.autosave.has_unattempted_edit() {
+            let coordinator = Arc::clone(&self.autosave);
+            self.background_executor
+                .spawn(async move {
+                    coordinator.flush_on_close();
+                })
+                .detach();
+        }
+    }
+
     fn schedule_autosave(&mut self, delay: Duration, cx: &mut Context<Self>) {
         if self.save_in_flight {
+            self.autosave_rerun_requested = true;
             return;
         }
         let coordinator = Arc::clone(&self.autosave);
@@ -579,9 +697,11 @@ impl SettingsView {
                     .update(cx, |view, _cx| {
                         if view.autosave.saved_generation() == view.autosave.edit_generation() {
                             view.save_in_flight = false;
+                            view.autosave_rerun_requested = false;
                             false
                         } else {
                             view.save_in_flight = true;
+                            view.autosave_rerun_requested = false;
                             true
                         }
                     })
@@ -601,15 +721,24 @@ impl SettingsView {
                                 true
                             } else {
                                 view.save_in_flight = false;
+                                view.autosave_rerun_requested = false;
                                 cx.notify();
                                 false
                             }
                         }
                         Err(error) => {
-                            view.save_in_flight = false;
-                            view.save_error = Some(SharedString::from(error));
-                            cx.notify();
-                            false
+                            // 若失败在途期间又有新编辑或显式重试抵达，绝不搁浅最新代次。
+                            if view.autosave.has_unattempted_edit()
+                                || std::mem::take(&mut view.autosave_rerun_requested)
+                            {
+                                view.save_error = None;
+                                true
+                            } else {
+                                view.save_in_flight = false;
+                                view.save_error = Some(SharedString::from(error));
+                                cx.notify();
+                                false
+                            }
                         }
                     })
                     .unwrap_or(false);
@@ -624,7 +753,9 @@ impl SettingsView {
 impl Drop for SettingsView {
     fn drop(&mut self) {
         self.autosave_task.take();
-        self.flush_pending_save_on_close();
+        self.highlight_clear_task.take();
+        self.installed_fonts_task.take();
+        self.schedule_flush_off_ui_thread();
     }
 }
 

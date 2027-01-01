@@ -21,8 +21,8 @@ use gpui::*;
 
 use crate::actions::MediaHostHooks;
 use crate::image_decode::{
-    ImageAssetKey, ImagePreviewAssetLoader, ImagePreviewTileLoader, ImagePreviewTileSource,
-    acquire_image_asset_key, image_format_label_from_path, release_image_asset_key,
+    ImageAssetKey, ImageAssetRefGuard, ImagePreviewAsset, ImagePreviewAssetLoader,
+    ImagePreviewTileLoader, ImagePreviewTileSource, image_format_label_from_path,
 };
 use crate::media_controls::{ImageRotation, MediaBackdropMode, MediaDragPanState};
 use crate::view_state::{MediaViewKind, MediaViewState, sanitize_zoom};
@@ -45,7 +45,9 @@ pub struct ImagePreviewView {
     drag_pan: MediaDragPanState,
     reload_gen: u64,
     asset_key: ImageAssetKey,
-    asset_key_acquired: bool,
+    asset_guard: Option<ImageAssetRefGuard>,
+    direct_asset: Option<Arc<ImagePreviewAsset>>,
+    rotated_direct_override: Option<Arc<ImagePreviewAsset>>,
     file_len: Option<u64>,
     scroll_handle: ScrollHandle,
     pending_scroll_restore: Option<Point<Pixels>>,
@@ -94,7 +96,7 @@ impl ImagePreviewView {
         let format_label = image_format_label_from_path(&path);
         let asset_key = ImageAssetKey::for_path(path.clone(), 0, 0);
         let file_len = asset_key.file_len;
-        acquire_image_asset_key(&asset_key);
+        let asset_guard = Some(ImageAssetRefGuard::acquire_view(asset_key.clone()));
         cx.on_release(|this: &mut Self, cx: &mut App| {
             this.release_assets(cx);
         })
@@ -109,7 +111,9 @@ impl ImagePreviewView {
             drag_pan: MediaDragPanState::default(),
             reload_gen: 0,
             asset_key,
-            asset_key_acquired: true,
+            asset_guard,
+            direct_asset: None,
+            rotated_direct_override: None,
             file_len,
             scroll_handle: ScrollHandle::new(),
             pending_scroll_restore,
@@ -287,8 +291,7 @@ impl ImagePreviewView {
             self.rotation.quarter_turns(),
         );
         self.file_len = self.asset_key.file_len;
-        acquire_image_asset_key(&self.asset_key);
-        self.asset_key_acquired = true;
+        self.asset_guard = Some(ImageAssetRefGuard::acquire_view(self.asset_key.clone()));
         self.last_error = None;
         self.last_dimensions = None;
         self.last_has_transparency = None;
@@ -296,15 +299,25 @@ impl ImagePreviewView {
         cx.notify();
     }
 
-    /// Decrements the asset reference count and removes GPUI cached image & tile assets
-    /// only when no other view still references the same [`ImageAssetKey`].
+    /// Decrements the asset reference count via its RAII guard and removes GPUI cached image &
+    /// tile assets only when no other view still references the same [`ImageAssetKey`].
     pub fn release_assets(&mut self, cx: &mut App) {
-        if !self.asset_key_acquired {
-            return;
+        if let Some(override_asset) = self.rotated_direct_override.take()
+            && let Some(image) = override_asset.direct_image()
+        {
+            cx.drop_image(image, None);
         }
-        self.asset_key_acquired = false;
-        if let Some(tile_ids) = release_image_asset_key(&self.asset_key) {
-            cx.remove_asset::<ImagePreviewAssetLoader>(&self.asset_key);
+        self.direct_asset = None;
+        self.release_asset_guard(cx);
+    }
+
+    /// Releases only the refcounted `ImageAssetKey` guard without discarding in-memory rotated pixels.
+    pub(super) fn release_asset_guard(&mut self, cx: &mut App) {
+        let Some(mut guard) = self.asset_guard.take() else {
+            return;
+        };
+        if let Some(tile_ids) = guard.release_now() {
+            cx.remove_asset::<ImagePreviewAssetLoader>(guard.key());
             for id in tile_ids {
                 cx.remove_asset::<ImagePreviewTileLoader>(&ImagePreviewTileSource::cache_key(id));
             }

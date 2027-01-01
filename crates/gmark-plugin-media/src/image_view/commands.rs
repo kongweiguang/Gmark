@@ -11,7 +11,9 @@ use gpui::{App, ClipboardItem, Context, SharedString, Window};
 
 use super::ImagePreviewView;
 use crate::i18n::MediaStrings;
-use crate::image_decode::{ImageAssetKey, acquire_image_asset_key, image_format_label_from_path};
+use crate::image_decode::{
+    ImageAssetKey, ImageAssetRefGuard, image_format_label_from_path, rotate_preview_asset_clockwise,
+};
 use crate::image_toolbar::ZoomToolbarExtraAction;
 
 impl ImagePreviewView {
@@ -83,8 +85,39 @@ impl ImagePreviewView {
         cx.notify();
     }
 
-    /// Rotates the viewed raster image 90 degrees clockwise and swaps its refcounted asset key.
+    /// Rotates the viewed raster image 90 degrees clockwise.
+    ///
+    /// Direct BGRA (`<= 32MP`) images rotate strictly in memory without disk reads or PNG
+    /// re-encoding; tiled or still-loading images fall back to swapping the refcounted asset key.
     pub fn rotate_clockwise(&mut self, cx: &mut Context<Self>) {
+        if let Some(current) = self
+            .rotated_direct_override
+            .as_ref()
+            .or(self.direct_asset.as_ref())
+            .cloned()
+            && let Some(rotated) = rotate_preview_asset_clockwise(&current)
+        {
+            let rotated = Arc::new(rotated);
+            if let Some(prev_override) = self.rotated_direct_override.replace(Arc::clone(&rotated))
+                && let Some(image) = prev_override.direct_image()
+            {
+                cx.drop_image(image, None);
+            }
+            self.release_asset_guard(cx);
+            self.rotation = self.rotation.clockwise();
+            self.asset_key = ImageAssetKey::for_path(
+                self.path.clone(),
+                self.reload_gen,
+                self.rotation.quarter_turns(),
+            );
+            self.file_len = self.asset_key.file_len;
+            self.asset_guard = Some(ImageAssetRefGuard::acquire_view(self.asset_key.clone()));
+            self.last_error = None;
+            self.last_dimensions = Some((rotated.width, rotated.height));
+            self.last_notified_status = None;
+            cx.notify();
+            return;
+        }
         self.release_assets(cx);
         self.rotation = self.rotation.clockwise();
         self.asset_key = ImageAssetKey::for_path(
@@ -93,8 +126,7 @@ impl ImagePreviewView {
             self.rotation.quarter_turns(),
         );
         self.file_len = self.asset_key.file_len;
-        acquire_image_asset_key(&self.asset_key);
-        self.asset_key_acquired = true;
+        self.asset_guard = Some(ImageAssetRefGuard::acquire_view(self.asset_key.clone()));
         self.last_error = None;
         self.last_dimensions = None;
         self.last_notified_status = None;
@@ -224,8 +256,7 @@ impl ImagePreviewView {
         );
         self.file_len = self.asset_key.file_len;
         self.last_format_label = image_format_label_from_path(&self.path);
-        acquire_image_asset_key(&self.asset_key);
-        self.asset_key_acquired = true;
+        self.asset_guard = Some(ImageAssetRefGuard::acquire_view(self.asset_key.clone()));
         self.deleted_from_disk = false;
         self.last_error = None;
         self.last_notified_status = None;

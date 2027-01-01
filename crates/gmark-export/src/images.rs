@@ -7,17 +7,12 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::Read as _;
-#[cfg(windows)]
-use std::os::windows::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
-use anyhow::anyhow;
 use base64::{Engine as _, engine::general_purpose};
 use gmark_markdown::escape_html;
 use pulldown_cmark::{CowStr, Event, Tag};
 
-use crate::ExportCancellation;
-use crate::markup::CodeFenceState;
 use crate::resources::is_safe_export_url;
 
 /// Hard ceiling (32 MiB) for inlining a single local raster/vector image as a base64 data URI.
@@ -292,28 +287,24 @@ pub(crate) fn read_bounded_regular_image(path: &Path) -> Option<Vec<u8>> {
 }
 
 fn is_regular_image_file(metadata: &fs::Metadata) -> bool {
-    metadata.file_type().is_file()
-        && !metadata.file_type().is_symlink()
-        && !is_reparse_point(metadata)
+    metadata.file_type().is_file() && !is_reparse_or_symlink(metadata)
 }
 
 fn is_regular_directory(metadata: &fs::Metadata) -> bool {
-    metadata.file_type().is_dir()
-        && !metadata.file_type().is_symlink()
-        && !is_reparse_point(metadata)
+    metadata.file_type().is_dir() && !is_reparse_or_symlink(metadata)
+}
+
+/// 判断元数据是否指向符号链接或 NTFS junction（名称代理重解析点）。
+///
+/// 在 Windows 11 上直接检查 `FILE_ATTRIBUTE_REPARSE_POINT`（`0x0400`）会误伤
+/// OneDrive / iCloud Drive 的云占位文件（`IO_REPARSE_TAG_CLOUD_*`）。Rust 标准库的
+/// `FileType::is_symlink()` 已精确覆盖符号链接与 junction，同时放行云文件。
+pub(crate) fn is_reparse_or_symlink(metadata: &fs::Metadata) -> bool {
+    metadata.file_type().is_symlink()
 }
 
 fn is_reparse_point(metadata: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = metadata;
-        false
-    }
+    is_reparse_or_symlink(metadata)
 }
 
 fn percent_decode_utf8(input: &str) -> Option<Cow<'_, str>> {
@@ -388,36 +379,30 @@ pub(crate) fn rewrite_local_image_event<'a>(
     }
 }
 
-pub(crate) fn rewrite_scaled_standalone_images(
+/// 仅在全文包含 `{width=` 时懒扫描引用式图片定义，避免单遍管线对普通文档做无谓遍历。
+pub(crate) fn maybe_image_reference_definitions(
     markdown: &str,
+) -> HashMap<String, (String, Option<String>)> {
+    if markdown.contains("{width=") {
+        image_reference_definitions(markdown)
+    } else {
+        HashMap::new()
+    }
+}
+
+/// 尝试将单行缩放独立图片改写为受控 HTML 块；不匹配时返回 `None` 交给后续分支处理。
+pub(crate) fn rewrite_scaled_standalone_image_line(
+    line: &str,
+    definitions: &HashMap<String, (String, Option<String>)>,
     base_dir: Option<&Path>,
     allowed_root: Option<&Path>,
-    cancelled: &dyn ExportCancellation,
-) -> anyhow::Result<String> {
-    let definitions = image_reference_definitions(markdown);
-    let mut active_fence = CodeFenceState::default();
-    let mut rewritten = Vec::with_capacity(markdown.lines().count());
-    for line in markdown.split('\n') {
-        if cancelled.is_cancelled() {
-            return Err(anyhow!("export cancelled"));
-        }
-        if active_fence.consume_line(line) {
-            rewritten.push(line.to_owned());
-            continue;
-        }
-        let indent_length = line.len() - line.trim_start().len();
-        let indent = &line[..indent_length];
-        let Some(image) = parse_scaled_image(line.trim()) else {
-            rewritten.push(line.to_owned());
-            continue;
-        };
-        let Some((source, title)) = image.resolve(&definitions) else {
-            rewritten.push(line.to_owned());
-            continue;
-        };
-        let rendered = if let Some(inlined) =
-            local_image_data_uri_with_root(&source, base_dir, allowed_root)
-        {
+) -> Option<String> {
+    let indent_length = line.len() - line.trim_start().len();
+    let indent = &line[..indent_length];
+    let image = parse_scaled_image(line.trim())?;
+    let (source, title) = image.resolve(definitions)?;
+    let rendered =
+        if let Some(inlined) = local_image_data_uri_with_root(&source, base_dir, allowed_root) {
             render_image_html(
                 &inlined,
                 &image.alt,
@@ -436,11 +421,9 @@ pub(crate) fn rewrite_scaled_standalone_images(
         } else {
             render_inert_image_html(&image.alt, title.as_deref(), 1.0, Some(image.width))
         };
-        rewritten.push(format!(
-            "{indent}<div class=\"gmark-scaled-image\">{rendered}</div>"
-        ));
-    }
-    Ok(rewritten.join("\n"))
+    Some(format!(
+        "{indent}<div class=\"gmark-scaled-image\">{rendered}</div>"
+    ))
 }
 
 fn render_inert_image_html(alt: &str, title: Option<&str>, zoom: f32, width: Option<u8>) -> String {

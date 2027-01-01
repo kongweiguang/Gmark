@@ -42,6 +42,17 @@ pub(super) fn render_tiled_image_canvas(
 
     let content =
         match &asset.content {
+            ImagePreviewContent::Direct(image) => canvas
+                .child(
+                    img(std::sync::Arc::clone(image))
+                        .id(("image-preview-direct", dimensions_id))
+                        .debug_selector(|| "image-preview-direct".to_owned())
+                        .w(px(canvas_width))
+                        .h(px(asset.height as f32 * scale))
+                        .flex_shrink_0()
+                        .object_fit(ObjectFit::Fill),
+                )
+                .into_any_element(),
             ImagePreviewContent::Tiled(rows) => {
                 let (visible, top_spacer, bottom_spacer) =
                     visible_tile_row_window(rows, scale, scroll_y, viewport_height);

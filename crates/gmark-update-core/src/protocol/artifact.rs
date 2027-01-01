@@ -290,19 +290,13 @@ fn is_directory_non_reparse_metadata(metadata: &fs::Metadata) -> bool {
         && !is_reparse_point(metadata)
 }
 
+/// 判断元数据是否指向符号链接或 NTFS junction（名称代理重解析点）。
+///
+/// 在 Windows 11 上直接检查 `FILE_ATTRIBUTE_REPARSE_POINT`（`0x0400`）会误伤
+/// OneDrive / iCloud Drive 的云占位文件（`IO_REPARSE_TAG_CLOUD_*`）。Rust 标准库的
+/// `FileType::is_symlink()` 已精确覆盖符号链接与 junction，同时放行云文件。
 fn is_reparse_point(metadata: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt as _;
-
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = metadata;
-        false
-    }
+    metadata.file_type().is_symlink()
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]

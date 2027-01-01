@@ -560,3 +560,53 @@ fn key_classification_never_hijacks_editing_keys_when_text_input_focused() {
         Some(PdfKeyAction::GoToPage)
     );
 }
+
+/// Regression test for BUG-008: continuous pinch-zoom across multiple stale scales
+/// must never exceed the strict hard VRAM byte ceiling, evicting oldest stale scales first.
+#[test]
+fn tile_cache_hard_cap_evicts_oldest_stale_scales_under_continuous_zoom() {
+    let tile_bytes = 64 * 64 * 4; // 16 KiB per tile
+    let cap = tile_bytes * 3; // 48 KiB strict ceiling
+    let mut cache = PdfTileCache::with_hard_cap(cap);
+    assert_eq!(cache.hard_cap_bytes(), cap);
+
+    // Simulate continuous zoom: 1000 -> 1100 -> 1200 -> 1300 (each inserts 1 tile).
+    let k1000 = TileKey::new(0, 1000, 0, 0);
+    let k1100 = TileKey::new(0, 1100, 0, 0);
+    let k1200 = TileKey::new(0, 1200, 0, 0);
+    let k1300 = TileKey::new(0, 1300, 0, 0);
+
+    cache.set_active_scale(1000);
+    assert!(cache.insert_tile(k1000, make_bitmap(64, 64, 0x11)));
+    assert!(cache.tile_bytes() <= cap);
+
+    cache.set_active_scale(1100);
+    assert!(cache.insert_tile(k1100, make_bitmap(64, 64, 0x22)));
+    assert!(cache.tile_bytes() <= cap);
+
+    cache.set_active_scale(1200);
+    assert!(cache.insert_tile(k1200, make_bitmap(64, 64, 0x33)));
+    assert_eq!(cache.tile_bytes(), cap);
+
+    // 4th scale must evict oldest stale scale (1000) to stay within the hard cap.
+    cache.set_active_scale(1300);
+    assert!(cache.insert_tile(k1300, make_bitmap(64, 64, 0x44)));
+    assert!(cache.tile_bytes() <= cap);
+    assert!(cache.peek_tile(&k1000).is_none());
+    assert!(cache.peek_tile(&k1100).is_some());
+    assert!(cache.peek_tile(&k1200).is_some());
+    assert!(cache.peek_tile(&k1300).is_some());
+
+    // `enforce_budget` with huge `needed_bytes` + stale fallback must still stay <= hard cap.
+    let protected: HashSet<TileKey> = [k1100, k1200, k1300].into_iter().collect();
+    cache.enforce_budget(cap * 10, &protected);
+    assert!(cache.tile_bytes() <= cap);
+
+    // Even a large burst of protected + stale tiles stays strictly capped.
+    let k1300_b = TileKey::new(1, 1300, 0, 0);
+    assert!(cache.insert_tile(k1300_b, make_bitmap(64, 64, 0x55)));
+    assert!(cache.tile_bytes() <= cap);
+    assert!(cache.peek_tile(&k1100).is_none());
+    assert!(cache.peek_tile(&k1300_b).is_some());
+    assert!(cache.take_pending_drops().len() >= 2);
+}

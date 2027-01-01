@@ -17,6 +17,21 @@ pub fn current_i18n(cx: &App) -> Arc<I18nStrings> {
         .unwrap_or_else(|| Arc::new(I18nStrings::en_us()))
 }
 
+/// Matches BCP-47 Chinese language identifiers (`"zh"`, `"zh-CN"`, `"zh-TW"`, `"zh_Hans"`, etc.)
+/// without comparing against translated UI display text.
+#[must_use]
+fn is_chinese_language_id(language_id: &str) -> bool {
+    let trimmed = language_id.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() == 2 {
+        return bytes[0].eq_ignore_ascii_case(&b'z') && bytes[1].eq_ignore_ascii_case(&b'h');
+    }
+    bytes.len() >= 3
+        && bytes[0].eq_ignore_ascii_case(&b'z')
+        && bytes[1].eq_ignore_ascii_case(&b'h')
+        && matches!(bytes[2], b'-' | b'_')
+}
+
 /// Compact bilingual string table for Typst preview controls, diagnostics, status bar, and menus.
 #[derive(Clone)]
 pub struct TypstStrings {
@@ -52,11 +67,19 @@ impl TypstStrings {
         }
         .into()
     }
-    /// Resolves localized Typst strings from the current GPUI `App` locale.
+    /// Resolves localized Typst strings from the current GPUI `App` locale identifier
+    /// instead of matching translated menu text.
     #[must_use]
     pub fn for_app(cx: &App) -> Self {
-        let base = current_i18n(cx);
-        let zh = base.menu_file == "文件";
+        let (base, zh) = cx
+            .try_global::<I18nManager>()
+            .map(|manager| {
+                (
+                    manager.strings_arc(),
+                    is_chinese_language_id(manager.current_language_id()),
+                )
+            })
+            .unwrap_or_else(|| (Arc::new(I18nStrings::en_us()), false));
         Self { base, zh }
     }
 

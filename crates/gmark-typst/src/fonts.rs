@@ -4,8 +4,6 @@
 
 use std::fs::{self, File};
 use std::io::Read as _;
-#[cfg(windows)]
-use std::os::windows::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -13,6 +11,8 @@ use typst::foundations::Bytes;
 use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
 use typst_kit::fonts::{self, FontStore};
+
+use crate::world::is_disallowed_reparse_point;
 
 /// Maximum number of local font files scanned from `<workspace_root>/fonts`.
 const MAX_LOCAL_FONT_FILES: usize = 64;
@@ -470,10 +470,7 @@ fn load_workspace_local_fonts(canonical_root: &Path) -> Vec<Font> {
     let Ok(dir_meta) = fs::symlink_metadata(&fonts_dir) else {
         return Vec::new();
     };
-    if dir_meta.file_type().is_symlink()
-        || is_font_reparse_point(&dir_meta)
-        || !dir_meta.file_type().is_dir()
-    {
+    if is_disallowed_reparse_point(&fonts_dir, &dir_meta) || !dir_meta.file_type().is_dir() {
         return Vec::new();
     }
     let Ok(canonical_fonts_dir) = fs::canonicalize(&fonts_dir) else {
@@ -524,7 +521,7 @@ fn collect_safe_font_paths(
         let Ok(meta) = fs::symlink_metadata(&path) else {
             continue;
         };
-        if meta.file_type().is_symlink() || is_font_reparse_point(&meta) {
+        if is_disallowed_reparse_point(&path, &meta) {
             continue;
         }
         if meta.file_type().is_dir() {
@@ -552,8 +549,7 @@ fn is_supported_font_extension(path: &Path) -> bool {
 
 fn read_bounded_font_file(path: &Path) -> Option<Bytes> {
     let meta = fs::symlink_metadata(path).ok()?;
-    if meta.file_type().is_symlink()
-        || is_font_reparse_point(&meta)
+    if is_disallowed_reparse_point(path, &meta)
         || !meta.file_type().is_file()
         || meta.len() > MAX_LOCAL_FONT_BYTES
     {
@@ -567,19 +563,6 @@ fn read_bounded_font_file(path: &Path) -> Option<Bytes> {
         return None;
     }
     Some(Bytes::new(buf))
-}
-
-fn is_font_reparse_point(metadata: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = metadata;
-        false
-    }
 }
 
 #[cfg(test)]
