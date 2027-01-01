@@ -189,18 +189,21 @@ struct ProjectionBuilder<'a> {
     open_headings: Vec<(usize, u8)>,
     list_fold_scopes: Vec<Vec<usize>>,
     last_block_had_text: bool,
+    blocked_html_spans: Vec<Range<usize>>,
 }
 
 impl<'a> ProjectionBuilder<'a> {
     fn new(document: &'a MarkdownDocument) -> Self {
+        let blocked_html_spans = compute_blocked_html_spans(&document.source, &document.events);
         Self {
             document,
-            text: String::new(),
-            segments: Vec::new(),
+            text: String::with_capacity(document.source.len()),
+            segments: Vec::with_capacity(document.events.len().min(65_536)),
             folds: Vec::new(),
             open_headings: Vec::new(),
             list_fold_scopes: Vec::new(),
             last_block_had_text: false,
+            blocked_html_spans,
         }
     }
 
@@ -482,34 +485,19 @@ impl<'a> ProjectionBuilder<'a> {
         self.append(value, source, kind, replaceability);
     }
 
+    /// 使用预计算的 `blocked_html_spans` 做 O(log B) 二分查询（空表时 O(1) 返回 `false`），
+    /// 取代旧实现对每个行内文本节点都复制并小写化整篇文档前缀的 O(N²) 扫描。
     fn is_inside_blocked_html(&self, source: SourceRange) -> bool {
-        let Ok(prefix) = source
-            .slice(&self.document.source)
-            .map(|_| &self.document.source[..source.start])
-        else {
+        if self.blocked_html_spans.is_empty() || source.slice(&self.document.source).is_err() {
             return false;
-        };
-        let lower = prefix.to_ascii_lowercase();
-        [
-            "audio", "base", "embed", "form", "iframe", "math", "meta", "object", "script",
-            "style", "svg", "video",
-        ]
-        .into_iter()
-        .any(|tag| {
-            let open = find_html_tag_start(&lower, tag, false)
-                .filter(|offset| !self.is_code_source_offset(*offset));
-            let close = find_html_tag_start(&lower, tag, true)
-                .filter(|offset| !self.is_code_source_offset(*offset));
-            open.is_some_and(|open| close.is_none_or(|close| open > close))
-        })
-    }
-
-    fn is_code_source_offset(&self, offset: usize) -> bool {
-        self.document.events.iter().any(|event| {
-            matches!(&event.kind, crate::MarkdownEventKind::Code(_))
-                && event.source.start <= offset
-                && offset < event.source.end
-        })
+        }
+        let offset = source.start;
+        let idx = self
+            .blocked_html_spans
+            .partition_point(|span| span.end <= offset);
+        self.blocked_html_spans
+            .get(idx)
+            .is_some_and(|span| span.start <= offset)
     }
 
     fn append(
@@ -558,21 +546,100 @@ impl<'a> ProjectionBuilder<'a> {
     }
 }
 
-fn find_html_tag_start(source: &str, tag: &str, closing: bool) -> Option<usize> {
-    let marker = if closing {
-        format!("</{tag}")
-    } else {
-        format!("<{tag}")
-    };
-    let mut cursor = 0;
-    let mut found = None;
-    while let Some(relative) = source[cursor..].find(&marker) {
-        let start = cursor + relative;
-        let boundary = source.as_bytes().get(start + marker.len()).copied();
-        if boundary.is_none_or(|byte| byte.is_ascii_whitespace() || byte == b'/' || byte == b'>') {
-            found = Some(start);
-        }
-        cursor = start + marker.len();
+const BLOCKED_HTML_TAGS: [&[u8]; 12] = [
+    b"audio", b"base", b"embed", b"form", b"iframe", b"math", b"meta", b"object", b"script",
+    b"style", b"svg", b"video",
+];
+
+/// 单遍 O(N + E log E) 预计算被禁止 HTML 标签（如 `<script>`、`<style>`）覆盖的字节区间。
+/// 忽略位于代码事件区间内的伪标签，避免代码示例中的 `<script>` 误伤后续正文。
+fn compute_blocked_html_spans(source: &str, events: &[crate::MarkdownEvent]) -> Vec<Range<usize>> {
+    let bytes = source.as_bytes();
+    if !bytes.contains(&b'<') {
+        return Vec::new();
     }
-    found
+
+    let mut code_ranges: Vec<Range<usize>> = events
+        .iter()
+        .filter_map(|event| {
+            matches!(&event.kind, crate::MarkdownEventKind::Code(_))
+                .then_some(event.source.start..event.source.end)
+        })
+        .collect();
+    code_ranges.sort_unstable_by_key(|range| (range.start, range.end));
+    let mut merged_code: Vec<Range<usize>> = Vec::with_capacity(code_ranges.len());
+    for range in code_ranges {
+        if let Some(last) = merged_code.last_mut()
+            && range.start <= last.end
+        {
+            last.end = last.end.max(range.end);
+        } else {
+            merged_code.push(range);
+        }
+    }
+
+    let mut spans = Vec::new();
+    let mut tag_open = [false; BLOCKED_HTML_TAGS.len()];
+    let mut open_count = 0usize;
+    let mut current_start: Option<usize> = None;
+    let mut code_idx = 0usize;
+    let mut pos = 0usize;
+
+    while pos < bytes.len() {
+        let Some(rel) = bytes[pos..].iter().position(|&b| b == b'<') else {
+            break;
+        };
+        let start = pos + rel;
+        pos = start + 1;
+        while code_idx < merged_code.len() && merged_code[code_idx].end <= start {
+            code_idx += 1;
+        }
+        if merged_code
+            .get(code_idx)
+            .is_some_and(|range| range.start <= start && start < range.end)
+        {
+            continue;
+        }
+        let Some(&next) = bytes.get(start + 1) else {
+            break;
+        };
+        let (is_close, name_start) = if next == b'/' {
+            (true, start + 2)
+        } else {
+            (false, start + 1)
+        };
+        let rest = &bytes[name_start..];
+        let Some((tag_idx, tag)) = BLOCKED_HTML_TAGS.iter().enumerate().find(|(_, tag)| {
+            rest.len() >= tag.len()
+                && rest[..tag.len()].eq_ignore_ascii_case(tag)
+                && bytes
+                    .get(name_start + tag.len())
+                    .is_none_or(|&b| b.is_ascii_whitespace() || b == b'/' || b == b'>')
+        }) else {
+            continue;
+        };
+        let marker_end = name_start + tag.len();
+        if is_close {
+            if tag_open[tag_idx] {
+                tag_open[tag_idx] = false;
+                open_count -= 1;
+                if open_count == 0
+                    && let Some(span_start) = current_start.take()
+                {
+                    spans.push(span_start..marker_end);
+                }
+            }
+        } else if !tag_open[tag_idx] {
+            tag_open[tag_idx] = true;
+            open_count += 1;
+            if open_count == 1 {
+                current_start = Some(marker_end);
+            }
+        }
+        pos = marker_end;
+    }
+    if let Some(span_start) = current_start {
+        spans.push(span_start..bytes.len());
+    }
+    spans
 }

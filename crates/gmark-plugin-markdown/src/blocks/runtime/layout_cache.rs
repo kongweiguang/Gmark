@@ -86,12 +86,8 @@ impl Block {
             && self.resource_probe_key.is_none()
             && self.inline_image_asset_states.is_empty()
             && self.html_image_asset_states.is_empty()
-            && self.math_preview_key.is_none()
-            && self.math_render_error.is_none()
-            && self.last_successful_math_render.is_none()
+            && self.math.is_none()
             && self.mermaid.is_none()
-            && self.math_edit_session.is_none()
-            && self.math_edit_inline_range.is_none()
             && self.image_preview_width_percent.is_none()
             && !self.image_edit_expanded
             && self.table_cell_position.is_none()
@@ -153,11 +149,13 @@ impl Block {
             hash_asset_state(&mut hasher, state);
         }
 
-        self.math_preview_key.hash(&mut hasher);
-        self.math_render_error.hash(&mut hasher);
-        if let Some(rendered) = self.last_successful_math_render.as_ref() {
-            rendered.path.hash(&mut hasher);
-            rendered.svg.len().hash(&mut hasher);
+        if let Some(math) = self.math_state() {
+            math.preview_key.hash(&mut hasher);
+            math.render_error.hash(&mut hasher);
+            if let Some(rendered) = math.last_successful_render.as_ref() {
+                rendered.path.hash(&mut hasher);
+                rendered.svg.len().hash(&mut hasher);
+            }
         }
         if let Some(mermaid) = self.mermaid_state() {
             mermaid.preview_key.hash(&mut hasher);
@@ -172,8 +170,12 @@ impl Block {
                 rendered.svg.len().hash(&mut hasher);
             }
         }
-        self.math_edit_session.is_some().hash(&mut hasher);
-        self.math_edit_inline_range.hash(&mut hasher);
+        let (has_math_session, math_inline_range) = self
+            .math_state()
+            .map(|m| (m.edit_session.is_some(), m.edit_inline_range.clone()))
+            .unwrap_or((false, None));
+        has_math_session.hash(&mut hasher);
+        math_inline_range.hash(&mut hasher);
         self.table_cell_position
             .map(|p| (p.row, p.column))
             .hash(&mut hasher);
@@ -204,8 +206,7 @@ impl Block {
         if self.image_runtime.is_none()
             && self.inline_image_asset_states.is_empty()
             && self.html_image_asset_states.is_empty()
-            && self.math_preview_key.is_none()
-            && self.last_successful_math_render.is_none()
+            && self.math.is_none()
             && self.mermaid.is_none()
         {
             return Vec::new();
@@ -222,14 +223,14 @@ impl Block {
         for (key, _) in self.html_image_asset_states.values() {
             refs.push(hash_resource_identity("html-image", key));
         }
-        if self.math_preview_key.is_some() || self.last_successful_math_render.is_some() {
+        if let Some(math) = self.math_state()
+            && (math.preview_key.is_some() || math.last_successful_render.is_some())
+        {
             refs.push(hash_resource_identity(
                 "math",
                 (
-                    self.math_preview_key,
-                    self.last_successful_math_render
-                        .as_ref()
-                        .map(|r| r.path.clone()),
+                    math.preview_key,
+                    math.last_successful_render.as_ref().map(|r| r.path.clone()),
                 ),
             ));
         }

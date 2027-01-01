@@ -112,9 +112,9 @@ impl Block {
     /// 焦点或模式改变即丢弃手势锚点，迟到 mouse move 不能恢复旧选区。
     pub fn end_pointer_selection_session(&mut self) -> bool {
         self.pointer_selection = None;
-        let changed = self.is_selecting || self.code_language_is_selecting;
+        let changed = self.is_selecting || self.code_state_mut().language_is_selecting;
         self.is_selecting = false;
-        self.code_language_is_selecting = false;
+        self.code_state_mut().language_is_selecting = false;
         changed
     }
 

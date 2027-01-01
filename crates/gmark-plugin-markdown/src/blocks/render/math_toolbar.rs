@@ -367,7 +367,7 @@ fn palette_items(tab: MathToolbarTab) -> &'static [PaletteEntry] {
 impl Block {
     /// 渲染 440px 宽幅双模同屏公式面板：始终同时保留 2D 图形与 LaTeX 源码输入。
     pub(super) fn render_math_structure_toolbar(
-        &self,
+        &mut self,
         theme: &Theme,
         panel_width: f32,
         palette_offset: Point<Pixels>,
@@ -389,7 +389,7 @@ impl Block {
         let block = cx.entity().downgrade();
         let block_id = self.record.id;
         let active_tab = MathToolbarTabStore::get(block_id, cx);
-        let structured = self.math_edit_session.is_some();
+        let structured = self.math_state().is_some_and(|m| m.edit_session.is_some());
 
         let mode_label = if structured {
             if zh {
@@ -625,8 +625,8 @@ impl Block {
                     })
                     .on_click(move |_event, window, cx| {
                         let _ = target.update(cx, |block, cx| {
-                            let use_source_template = block.math_edit_session.is_none()
-                                || block.math_source_focus_handle.is_focused(window);
+                            let use_source_template = block.math_state_mut().edit_session.is_none()
+                                || block.is_math_source_focused(window);
                             if use_source_template {
                                 block.insert_math_source_template(template, cx);
                             } else {

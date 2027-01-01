@@ -193,8 +193,8 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.math_edit_session.is_some()
-            || self.math_edit_inline_range.is_some()
+        if self.math_state_mut().edit_session.is_some()
+            || self.math_state_mut().edit_inline_range.is_some()
             || self.kind() == BlockKind::MathBlock
         {
             let modifiers = event.keystroke.modifiers;

@@ -142,7 +142,7 @@ impl Block {
         if &active_slot != slot {
             return None;
         }
-        let mut preview = self.math_edit_session.as_ref()?.clone();
+        let mut preview = self.math_state()?.edit_session.as_ref()?.clone();
         let document = preview.document().clone();
         let anchor =
             MathCursor2D::at(&document, slot.clone(), composition.replacement_range.start).ok()?;

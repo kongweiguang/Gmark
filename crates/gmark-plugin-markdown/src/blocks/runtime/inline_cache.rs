@@ -89,8 +89,8 @@ impl Block {
         self.sync_code_highlight();
         self.sync_image_runtime();
         if self.kind() != BlockKind::MathBlock {
-            self.last_successful_math_render = None;
-            self.math_render_error = None;
+            self.math_state_mut().last_successful_render = None;
+            self.math_state_mut().render_error = None;
         }
         if self.kind() != BlockKind::MermaidBlock {
             if let Some(state) = self.mermaid.as_mut() {

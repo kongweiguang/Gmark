@@ -13,10 +13,8 @@ impl Block {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let math_structure_focused =
-            !self.is_read_only() && self.math_structure_focus_handle.is_focused(window);
-        let math_source_focused =
-            !self.is_read_only() && self.math_source_focus_handle.is_focused(window);
+        let math_structure_focused = !self.is_read_only() && self.is_math_structure_focused(window);
+        let math_source_focused = !self.is_read_only() && self.is_math_source_focused(window);
         let focused = !self.is_read_only()
             && (self.text_input_focus_handle().is_focused(window)
                 || math_structure_focused
@@ -51,7 +49,7 @@ impl Block {
             cx.notify();
         }
         if !code_language_focused {
-            self.code_language_menu_open = false;
+            self.code_state_mut().language_menu_open = false;
         }
         let input_active = window_active && (focused || code_language_focused);
         // Unified caret-blink eligibility: tick only when an editable, focused,
@@ -99,10 +97,11 @@ impl Block {
         // source shows as editable text), so links and other styling in the same
         // block keep their attributes instead of collapsing to raw Markdown, the
         // same way script spans already behave.
+        let has_inline_math = self
+            .math_state()
+            .is_some_and(|m| m.edit_inline_range.is_some());
         self.sync_inline_projection_for_focus(
-            contextual_editing_focused
-                && !showing_rendered_image
-                && self.math_edit_inline_range.is_none(),
+            contextual_editing_focused && !showing_rendered_image && !has_inline_math,
         );
 
         if self.virtual_slice.is_none() {
@@ -460,7 +459,7 @@ impl Block {
             window,
             cx,
         );
-        let content = if focused && self.math_edit_inline_range.is_some() {
+        let content = if focused && self.math_state_mut().edit_inline_range.is_some() {
             self.render_active_inline_math_editor(content, &theme, window.viewport_size(), cx)
         } else {
             content

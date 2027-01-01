@@ -8,16 +8,18 @@ use crate::blocks::runtime::math_source::MathSourceInputElement;
 
 impl Block {
     pub(super) fn render_math_source_editor(
-        &self,
+        &mut self,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = &theme.colors;
         let wb = &colors.workbench;
         let dimensions = &theme.dimensions;
-        let focus = self.math_source_focus_handle.clone();
+        let focus = self.ensure_math_source_focus_handle(cx);
         let block = cx.entity();
-        let is_inline = self.math_edit_inline_range.is_some();
+        let is_inline = self
+            .math_state()
+            .is_some_and(|m| m.edit_inline_range.is_some());
         let delimiter_badge = if is_inline { "$" } else { "$$" };
         let zh = crate::i18n::is_chinese(cx);
         let code_font =
@@ -97,21 +99,22 @@ impl Block {
                     .child(MathSourceInputElement::new(block)),
             );
 
-        let status_hint = if let Some(error) = self.math_render_error.as_deref() {
-            Some((true, format!("LaTeX: {error}")))
-        } else if self.math_edit_session.is_none() {
-            Some((
-                false,
-                if zh {
-                    "源码编辑中，语法闭合后自动恢复 2D 图形舞台"
-                } else {
-                    "Source mode active; 2D stage resumes automatically once syntax closes"
-                }
-                .to_owned(),
-            ))
-        } else {
-            None
-        };
+        let status_hint =
+            if let Some(error) = self.math_state().and_then(|m| m.render_error.as_deref()) {
+                Some((true, format!("LaTeX: {error}")))
+            } else if self.math_state().is_none_or(|m| m.edit_session.is_none()) {
+                Some((
+                    false,
+                    if zh {
+                        "源码编辑中，语法闭合后自动恢复 2D 图形舞台"
+                    } else {
+                        "Source mode active; 2D stage resumes automatically once syntax closes"
+                    }
+                    .to_owned(),
+                ))
+            } else {
+                None
+            };
 
         div()
             .w_full()
@@ -160,9 +163,9 @@ impl Block {
             cx,
         );
         let inline_stage = self.render_inline_math_enlarged_stage(theme, cx);
-        let structure_focus = self.math_structure_focus_handle.clone();
-        let source_focus = self.math_source_focus_handle.clone();
-        let structured = self.math_edit_session.is_some();
+        let structure_focus = self.ensure_math_structure_focus_handle(cx);
+        let source_focus = self.ensure_math_source_focus_handle(cx);
+        let structured = self.math_state().is_some_and(|m| m.edit_session.is_some());
         let root = div()
             .id("active-inline-math-editor")
             .w_full()
@@ -202,7 +205,7 @@ impl Block {
     }
 
     fn render_inline_math_enlarged_stage(
-        &self,
+        &mut self,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -210,7 +213,9 @@ impl Block {
         let font_size = scaled_display_math_font_size(theme);
         let text_color = theme.colors.text_default;
         let ime_preview = self.math_ime_preview_session();
-        let visible_session = ime_preview.as_ref().or(self.math_edit_session.as_ref());
+        let visible_session = ime_preview
+            .as_ref()
+            .or_else(|| self.math_state().and_then(|m| m.edit_session.as_ref()));
         let ime_marked_selection = ime_preview
             .as_ref()
             .and_then(|preview| self.math_ime_marked_selection(preview));
@@ -263,9 +268,9 @@ impl Block {
                 }
             };
 
-        let structure_focus = self.math_structure_focus_handle.clone();
-        let source_focus = self.math_source_focus_handle.clone();
-        let structured = self.math_edit_session.is_some();
+        let structure_focus = self.ensure_math_structure_focus_handle(cx);
+        let source_focus = self.ensure_math_source_focus_handle(cx);
+        let structured = self.math_state().is_some_and(|m| m.edit_session.is_some());
         div()
             .id("math-inline-stage")
             .debug_selector(|| "math-inline-stage".to_owned())

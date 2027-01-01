@@ -25,7 +25,9 @@ mod projection;
 mod resource;
 mod table;
 mod variant_state;
-pub(crate) use variant_state::{MermaidBlockState, TableBlockState};
+pub(crate) use variant_state::{
+    CodeBlockState, MathBlockState, MermaidBlockState, TableBlockState,
+};
 
 use self::projection::{
     ExpandedInlineProjection, ExpandedInlineSegmentKind, ExpandedLinkRun,
@@ -223,35 +225,14 @@ pub struct Block {
     /// 每次内容缓存同步递增；供树结构重建时 O(1) 判断根块 Markdown 缓存是否可复用。
     pub content_epoch: u64,
     pub render_cache: InlineRenderCache,
-    code_highlight: Option<CodeHighlightResult>,
-    /// 当前高亮结果对应的语言与内容指纹；资源调度器仅在该指纹仍匹配时回写。
-    pub(crate) code_highlight_fingerprint: Option<CodeHighlightFingerprint>,
-    pub last_successful_math_render: Option<crate::render::latex::LatexSvgRender>,
-    pub math_render_error: Option<String>,
-    pub math_preview_key: Option<u64>,
-    pub math_preview_task: Option<Task<()>>,
+    /// 代码块稀疏运行态载荷；非代码块保持 `None`（零堆分配）。
+    pub(crate) code: Option<Box<CodeBlockState>>,
+    /// 公式块/行内公式编辑稀疏运行态载荷；普通文本块保持 `None`（零堆分配且省去 3 个 GPUI 句柄）。
+    pub(crate) math: Option<Box<MathBlockState>>,
     /// Mermaid 块稀疏运行态载荷；非 Mermaid 块保持 `None`（零堆分配）。
     pub(crate) mermaid: Option<Box<MermaidBlockState>>,
     pub children: Vec<Entity<Block>>,
     pub focus_handle: FocusHandle,
-    /// 代码块语言输入框焦点句柄（仅在代码块渲染/聚焦时惰性分配）。
-    pub(crate) code_language_focus_handle: Option<FocusHandle>,
-    pub code_language_selected_range: Range<usize>,
-    pub code_language_selection_reversed: bool,
-    pub code_language_marked_range: Option<Range<usize>>,
-    pub code_language_last_layout: Option<ShapedLine>,
-    pub code_language_last_bounds: Option<Bounds<Pixels>>,
-    pub code_language_is_selecting: bool,
-    pub code_language_drag_state: Option<gmark_ui::text_editing::MultiClickDragState>,
-    pub code_language_menu_open: bool,
-    pub code_language_menu_selected: usize,
-    /// 代码块水平滚动位置跨切片共享；虚拟列表只限制排版行数，不拆散同一实体的横向视口（按需惰性分配）。
-    pub(crate) code_horizontal_scroll_handle: Option<ScrollHandle>,
-    /// Dedicated keyboard focus target for the copy action so activating it
-    /// never steals the code or language editor's input focus semantics (lazily allocated).
-    pub(crate) code_copy_focus_handle: Option<FocusHandle>,
-    pub code_copy_feedback: bool,
-    pub code_copy_feedback_task: Option<Task<()>>,
     pub selected_range: Range<usize>,
     pub selection_reversed: bool,
     pub editor_selection_range: Option<Range<usize>>,
@@ -419,37 +400,6 @@ pub struct Block {
     pub table_view_key: Option<SharedString>,
     pub table_column_resize_session: Option<TableColumnResizeSession>,
     pub table_column_resize_focus_handles: Vec<FocusHandle>,
-    /// Visible-text range of an inline `$...$` fragment while it is being
-    /// edited structurally. Display-math blocks leave this unset.
-    pub math_edit_inline_range: Option<Range<usize>>,
-    /// Revision-checked structured editing session. The block may update its
-    /// source through normal local transactions, but an external revision is
-    /// never silently overwritten on commit.
-    pub math_edit_session: Option<crate::math_edit::MathEditSession>,
-    /// UTF-8 range of the active IME composition inside the current math slot.
-    /// This is deliberately separate from `marked_range`, whose coordinates
-    /// belong to the Markdown-visible block projection.
-    pub math_marked_range: Option<Range<usize>>,
-    /// Structured formula focus remains separate from the raw Markdown input.
-    pub math_structure_focus_handle: FocusHandle,
-    /// Compact LaTeX source surface focus. This is intentionally distinct from
-    /// the two-dimensional structure focus so source edits can use the normal
-    /// GPUI EntityInputHandler/IME path without stealing the visual caret.
-    pub math_source_focus_handle: FocusHandle,
-    pub math_source_selected_range: Range<usize>,
-    pub math_source_selection_reversed: bool,
-    pub math_source_marked_range: Option<Range<usize>>,
-    pub math_source_last_layout: Option<ShapedLine>,
-    pub math_source_last_bounds: Option<Bounds<Pixels>>,
-    pub math_source_is_selecting: bool,
-    pub math_source_drag_state: Option<gmark_ui::text_editing::MultiClickDragState>,
-    pub math_visual_scroll_handle: ScrollHandle,
-    /// Visible command page in the compact floating formula palette.
-    pub math_palette_page: MathPalettePage,
-    /// User-positioned palette translation and active pointer anchor.
-    pub math_palette_offset: Point<Pixels>,
-    pub math_palette_drag_anchor: Option<Point<Pixels>>,
-    pub math_palette_anchor_y: Option<Pixels>,
     pub document_revision: gmark_document::Revision,
     image_runtime: Option<ImageRuntime>,
     resource_runtime: Option<ResourceRuntime>,

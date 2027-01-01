@@ -11,10 +11,10 @@ use super::{Block, BlockImeCompositionOwner, BlockImeOriginalSelection};
 impl Block {
     /// Resolves the active focus target without changing the composition owner.
     pub(super) fn focused_ime_owner(&self, window: &Window) -> Option<BlockImeCompositionOwner> {
-        if self.math_source_focus_handle.is_focused(window) {
+        if self.is_math_source_focused(window) {
             return Some(BlockImeCompositionOwner::MathSource);
         }
-        if self.math_structure_focus_handle.is_focused(window) {
+        if self.is_math_structure_focused(window) {
             return self
                 .math_input_context()
                 .map(|(slot, _)| BlockImeCompositionOwner::MathSlot(slot));
@@ -77,13 +77,17 @@ impl Block {
             BlockImeCompositionOwner::BlockText => {
                 (self.selected_range.clone(), self.selection_reversed)
             }
-            BlockImeCompositionOwner::CodeLanguage => (
-                self.code_language_selected_range.clone(),
-                self.code_language_selection_reversed,
-            ),
+            BlockImeCompositionOwner::CodeLanguage => {
+                self.code_state().map_or((0..0, false), |c| {
+                    (
+                        c.language_selected_range.clone(),
+                        c.language_selection_reversed,
+                    )
+                })
+            }
             BlockImeCompositionOwner::MathSource => self.math_source_selection(),
             BlockImeCompositionOwner::MathSlot(slot) => {
-                let session = self.math_edit_session.as_ref()?;
+                let session = self.math_state()?.edit_session.as_ref()?;
                 Self::math_selection_range(session, slot, text_len)
             }
         };

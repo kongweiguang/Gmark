@@ -17,12 +17,12 @@ impl Block {
         if self.is_read_only() {
             return;
         }
-        if self.math_source_focus_handle.is_focused(window) {
+        if self.is_math_source_focused(window) {
             let text = self.math_source_text();
             let visible_range = range_utf16
                 .as_ref()
                 .map(|range| self.math_source_range_from_utf16(&text, range))
-                .or_else(|| self.math_source_marked_range.clone())
+                .or_else(|| self.math_state_mut().source_marked_range.clone())
                 .unwrap_or_else(|| self.math_source_selection().0);
             let selected_range_relative = new_selected_range_utf16
                 .as_ref()
@@ -36,21 +36,22 @@ impl Block {
                 cx,
             );
             if !changed {
-                self.math_source_marked_range = None;
+                self.math_state_mut().source_marked_range = None;
             }
             return;
         }
 
-        if self.math_structure_focus_handle.is_focused(window) && self.math_edit_session.is_some() {
+        if self.is_math_structure_focused(window) && self.math_state_mut().edit_session.is_some() {
             let Some((slot, text)) = self.math_input_context() else {
                 return;
             };
             let visible_range = range_utf16
                 .as_ref()
                 .map(|range| Self::utf16_range_to_utf8_in(&text, range))
-                .or_else(|| self.math_marked_range.clone())
+                .or_else(|| self.math_state_mut().marked_range.clone())
                 .unwrap_or_else(|| {
-                    self.math_edit_session
+                    self.math_state_mut()
+                        .edit_session
                         .as_ref()
                         .map(|session| Self::math_selection_range(session, &slot, text.len()).0)
                         .unwrap_or(0..0)
@@ -73,7 +74,7 @@ impl Block {
             );
 
             if !changed {
-                self.math_marked_range = None;
+                self.math_state_mut().marked_range = None;
                 return;
             }
 
@@ -84,7 +85,7 @@ impl Block {
                     ..visible_range.start.saturating_add(relative.end);
                 let _ = self.set_math_selection(next_slot, absolute);
             }
-            self.math_marked_range =
+            self.math_state_mut().marked_range =
                 (!sanitized.is_empty()).then_some(visible_range.start..inserted_end);
             return;
         }
@@ -93,8 +94,8 @@ impl Block {
             let visible_range = range_utf16
                 .as_ref()
                 .map(|range| self.code_language_range_from_utf16(range))
-                .or(self.code_language_marked_range.clone())
-                .unwrap_or(self.code_language_selected_range.clone());
+                .or(self.code_state_mut().language_marked_range.clone())
+                .unwrap_or(self.code_state_mut().language_selected_range.clone());
             let sanitized_new_text = new_text.replace("\r\n", " ").replace(['\r', '\n'], " ");
             let selected_range_relative = new_selected_range_utf16
                 .as_ref()

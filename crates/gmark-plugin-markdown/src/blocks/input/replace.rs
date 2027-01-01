@@ -28,14 +28,14 @@ impl Block {
             return;
         }
         let paint_started = crate::perf_bridge::start_input_to_gpui_paint();
-        if self.math_source_focus_handle.is_focused(_window) {
+        if self.is_math_source_focused(_window) {
             let text = self.math_source_text();
             let visible_range = range_utf16
                 .as_ref()
                 .map(|range| self.math_source_range_from_utf16(&text, range))
-                .or_else(|| self.math_source_marked_range.clone())
+                .or_else(|| self.math_state_mut().source_marked_range.clone())
                 .unwrap_or_else(|| self.math_source_selection().0);
-            let was_marked = self.math_source_marked_range.is_some();
+            let was_marked = self.math_state_mut().source_marked_range.is_some();
             let changed = self.replace_math_source_text_in_range(
                 visible_range,
                 new_text,
@@ -49,7 +49,7 @@ impl Block {
                 cx,
             );
             if changed || was_marked {
-                self.math_source_marked_range = None;
+                self.math_state_mut().source_marked_range = None;
             }
             if changed {
                 self.finish_input_to_gpui_paint(
@@ -62,23 +62,23 @@ impl Block {
             return;
         }
 
-        if self.math_structure_focus_handle.is_focused(_window) && self.math_edit_session.is_some()
-        {
+        if self.is_math_structure_focused(_window) && self.math_state_mut().edit_session.is_some() {
             let Some((slot, text)) = self.math_input_context() else {
                 return;
             };
             let visible_range = range_utf16
                 .as_ref()
                 .map(|range| Self::utf16_range_to_utf8_in(&text, range))
-                .or_else(|| self.math_marked_range.clone())
+                .or_else(|| self.math_state_mut().marked_range.clone())
                 .or_else(|| {
-                    self.math_edit_session
+                    self.math_state_mut()
+                        .edit_session
                         .as_ref()
                         .map(|session| Self::math_selection_range(session, &slot, text.len()).0)
                 })
                 .unwrap_or(0..0);
             let visible_range = Self::math_clamped_range(&text, visible_range);
-            let was_marked = self.math_marked_range.is_some();
+            let was_marked = self.math_state_mut().marked_range.is_some();
             let _ = self.set_math_selection(slot, visible_range);
             let sanitized = Self::math_input_text(new_text);
             let changed = self.execute_math_command_live(
@@ -101,14 +101,14 @@ impl Block {
             // empty final update.  The live command owns document publication;
             // this field only tracks GPUI's marked-text slice.
             if changed || was_marked {
-                self.math_marked_range = None;
+                self.math_state_mut().marked_range = None;
             }
             return;
         }
 
         let committing_composition = self.marked_range.is_some();
         if self.is_code_language_focused(_window) {
-            let undo_kind = if self.code_language_marked_range.is_some() {
+            let undo_kind = if self.code_state_mut().language_marked_range.is_some() {
                 UndoCaptureKind::ImeCompositionCommit
             } else {
                 UndoCaptureKind::CoalescibleText
@@ -116,14 +116,14 @@ impl Block {
             let visible_range = range_utf16
                 .as_ref()
                 .map(|range| self.code_language_range_from_utf16(range))
-                .or(self.code_language_marked_range.clone())
-                .unwrap_or(self.code_language_selected_range.clone());
+                .or(self.code_state_mut().language_marked_range.clone())
+                .unwrap_or(self.code_state_mut().language_selected_range.clone());
             let original_text = self.code_language_text().to_owned();
-            let original_selection = self.code_language_selected_range.clone();
+            let original_selection = self.code_state_mut().language_selected_range.clone();
             self.prepare_undo_capture(undo_kind, cx);
             self.replace_code_language_text_in_range(visible_range, new_text, None, false, cx);
             if self.code_language_text() != original_text
-                || self.code_language_selected_range != original_selection
+                || self.code_state_mut().language_selected_range != original_selection
             {
                 self.finish_input_to_gpui_paint(
                     paint_started,
@@ -257,8 +257,9 @@ impl Block {
                 }
                 BlockImeCompositionOwner::CodeLanguage => {
                     let text = self.ime_visible_text(&BlockImeCompositionOwner::CodeLanguage)?;
-                    let line = self.code_language_last_layout.as_ref()?;
-                    let effective_bounds = self.code_language_last_bounds.unwrap_or(bounds);
+                    let code = self.code_state()?;
+                    let line = code.language_last_layout.as_ref()?;
+                    let effective_bounds = code.language_last_bounds.unwrap_or(bounds);
                     let range = Self::utf16_range_to_utf8_in(&text, &range_utf16);
                     let start_x = effective_bounds.left() + line.x_for_index(range.start);
                     let end_x = effective_bounds.left() + line.x_for_index(range.end);
@@ -272,9 +273,10 @@ impl Block {
         }
 
         if self.is_code_language_focused(_window) {
-            let line = self.code_language_last_layout.as_ref()?;
-            let effective_bounds = self.code_language_last_bounds.unwrap_or(bounds);
             let range = self.code_language_range_from_utf16(&range_utf16);
+            let code = self.code_state()?;
+            let line = code.language_last_layout.as_ref()?;
+            let effective_bounds = code.language_last_bounds.unwrap_or(bounds);
             let start_x = effective_bounds.left() + line.x_for_index(range.start);
             let end_x = effective_bounds.left() + line.x_for_index(range.end);
             return Some(Bounds::from_corners(
@@ -347,8 +349,8 @@ impl Block {
         match owner {
             Some(BlockImeCompositionOwner::MathSource) => {
                 let text = self.ime_visible_text(&BlockImeCompositionOwner::MathSource)?;
-                let bounds = self.math_source_last_bounds?;
-                let line = self.math_source_last_layout.as_ref()?;
+                let bounds = self.math_state_mut().source_last_bounds?;
+                let line = self.math_state_mut().source_last_layout.as_ref()?;
                 let index = line
                     .closest_index_for_x(pt.x - bounds.left())
                     .min(text.len());
@@ -356,8 +358,8 @@ impl Block {
             }
             Some(BlockImeCompositionOwner::CodeLanguage) => {
                 let text = self.ime_visible_text(&BlockImeCompositionOwner::CodeLanguage)?;
-                let bounds = self.code_language_last_bounds?;
-                let line = self.code_language_last_layout.as_ref()?;
+                let bounds = self.code_state_mut().language_last_bounds?;
+                let line = self.code_state_mut().language_last_layout.as_ref()?;
                 let index = if pt.x <= bounds.left() {
                     0
                 } else if pt.x >= bounds.right() {

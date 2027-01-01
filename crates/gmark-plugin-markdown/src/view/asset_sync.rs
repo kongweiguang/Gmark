@@ -304,7 +304,11 @@ fn preview_key(source: &str, parameters: impl std::hash::Hash) -> u64 {
 /// 与 `blocks/render/math.rs` 相同的可见源选择：IME/二维会话只影响预览，不写正文。
 fn math_raw_for_block(block: &Block) -> String {
     let ime_preview = block.math_ime_preview_session();
-    let visible_session = ime_preview.as_ref().or(block.math_edit_session.as_ref());
+    let visible_session = ime_preview.as_ref().or_else(|| {
+        block
+            .math_state()
+            .and_then(|math| math.edit_session.as_ref())
+    });
     visible_session
         .map(crate::math_edit::MathEditSession::visual_preview_raw)
         .unwrap_or_else(|| block.current_math_raw())

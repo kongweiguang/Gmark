@@ -45,28 +45,28 @@ impl Block {
     /// 改语言会制造不写回 SourceDocument 的局部高亮状态。
     pub fn open_code_language_menu(&mut self, cx: &mut Context<Self>) {
         if self.is_read_only() {
-            self.code_language_menu_open = false;
+            self.code_state_mut().language_menu_open = false;
             return;
         }
         let current = self.code_language_text();
-        self.code_language_menu_selected = crate::blocks::CODE_LANGUAGE_MENU_ITEMS
+        self.code_state_mut().language_menu_selected = crate::blocks::CODE_LANGUAGE_MENU_ITEMS
             .iter()
             .position(|language| *language == current)
             .unwrap_or(0);
-        self.code_language_menu_open = true;
+        self.code_state_mut().language_menu_open = true;
         cx.notify();
     }
 
     /// 切换可编辑代码块的语言菜单；只读投影保留相同代码表面但不创建编辑入口。
     pub fn toggle_code_language_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_read_only() || !self.kind().is_code_block() {
-            self.code_language_menu_open = false;
+            self.code_state_mut().language_menu_open = false;
             return;
         }
         let handle = self.ensure_code_language_focus_handle(cx);
         handle.focus(window, cx);
-        if self.code_language_menu_open {
-            self.code_language_menu_open = false;
+        if self.code_state_mut().language_menu_open {
+            self.code_state_mut().language_menu_open = false;
             cx.notify();
         } else {
             self.open_code_language_menu(cx);
@@ -77,7 +77,7 @@ impl Block {
     /// 绕过渲染层后让 Split 预览与 Live/Source 真值分叉。
     pub fn select_code_language_menu_item(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.is_read_only() {
-            self.code_language_menu_open = false;
+            self.code_state_mut().language_menu_open = false;
             return;
         }
         let Some(language) = crate::blocks::CODE_LANGUAGE_MENU_ITEMS.get(index) else {
@@ -88,7 +88,7 @@ impl Block {
             BlockKind::CodeBlock { language } => language.clone(),
             _ => return,
         };
-        self.code_language_menu_open = false;
+        self.code_state_mut().language_menu_open = false;
         if current.as_ref() == Some(&next) {
             cx.notify();
             return;
@@ -97,9 +97,9 @@ impl Block {
         self.record.kind = BlockKind::CodeBlock {
             language: Some(next.clone()),
         };
-        self.code_language_selected_range = next.len()..next.len();
-        self.code_language_selection_reversed = false;
-        self.code_language_marked_range = None;
+        self.code_state_mut().language_selected_range = next.len()..next.len();
+        self.code_state_mut().language_selection_reversed = false;
+        self.code_state_mut().language_marked_range = None;
         self.sync_code_highlight();
         cx.emit(BlockEvent::Changed);
         cx.notify();
@@ -114,32 +114,35 @@ impl Block {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.is_read_only() || !self.is_code_language_focused(window) {
-            self.code_language_menu_open = false;
+            self.code_state_mut().language_menu_open = false;
             return false;
         }
         let modifiers = event.keystroke.modifiers;
         if modifiers.control || modifiers.platform || modifiers.alt || modifiers.function {
             return false;
         }
-        if !self.code_language_menu_open {
+        if !self.code_state_mut().language_menu_open {
             return false;
         }
         let count = crate::blocks::CODE_LANGUAGE_MENU_ITEMS.len();
         match event.keystroke.key.as_str() {
             "up" => {
-                self.code_language_menu_selected = if self.code_language_menu_selected == 0 {
-                    count - 1
-                } else {
-                    self.code_language_menu_selected - 1
-                };
+                self.code_state_mut().language_menu_selected =
+                    if self.code_state_mut().language_menu_selected == 0 {
+                        count - 1
+                    } else {
+                        self.code_state_mut().language_menu_selected - 1
+                    };
             }
             "down" => {
-                self.code_language_menu_selected = (self.code_language_menu_selected + 1) % count;
+                self.code_state_mut().language_menu_selected =
+                    (self.code_state_mut().language_menu_selected + 1) % count;
             }
             "enter" => {
-                self.select_code_language_menu_item(self.code_language_menu_selected, cx);
+                let selected = self.code_state_mut().language_menu_selected;
+                self.select_code_language_menu_item(selected, cx);
             }
-            "escape" => self.code_language_menu_open = false,
+            "escape" => self.code_state_mut().language_menu_open = false,
             _ => return false,
         }
         cx.notify();
@@ -153,15 +156,15 @@ impl Block {
         cx.write_to_clipboard(ClipboardItem::new_string(
             self.record.title.visible_text().to_owned(),
         ));
-        self.code_copy_feedback = true;
-        self.code_copy_feedback_task = Some(cx.spawn(
+        self.code_state_mut().copy_feedback = true;
+        self.code_state_mut().copy_feedback_task = Some(cx.spawn(
             async |this: WeakEntity<Block>, cx: &mut AsyncApp| {
                 cx.background_executor()
                     .timer(Duration::from_millis(1_200))
                     .await;
                 let _ = this.update(cx, |block, cx| {
-                    block.code_copy_feedback = false;
-                    block.code_copy_feedback_task = None;
+                    block.code_state_mut().copy_feedback = false;
+                    block.code_state_mut().copy_feedback_task = None;
                     cx.notify();
                 });
             },
@@ -170,7 +173,7 @@ impl Block {
     }
 
     pub fn code_highlight_result(&self) -> Option<&CodeHighlightResult> {
-        self.code_highlight.as_ref()
+        self.code_state().and_then(|c| c.highlight.as_ref())
     }
 
     /// 同步围栏代码块的高亮指纹；高亮计算交给视图资源调度器后台执行，
@@ -182,15 +185,16 @@ impl Block {
             }
             _ => None,
         };
-        if self.code_highlight_fingerprint != next {
-            self.code_highlight = None;
-            self.code_highlight_fingerprint = next;
+        if self.code_state_mut().highlight_fingerprint != next {
+            self.code_state_mut().highlight = None;
+            self.code_state_mut().highlight_fingerprint = next;
         }
     }
 
     /// 视图调度器读取当前代码高亮请求指纹；无语言/未知语言时返回 `None`。
     pub(crate) fn code_highlight_fingerprint(&self) -> Option<&CodeHighlightFingerprint> {
-        self.code_highlight_fingerprint.as_ref()
+        self.code_state()
+            .and_then(|c| c.highlight_fingerprint.as_ref())
     }
 
     /// 仅在提交后台任务前克隆正文，避免每帧复制大代码块。
@@ -204,13 +208,13 @@ impl Block {
         expected: &CodeHighlightFingerprint,
         result: Option<CodeHighlightResult>,
     ) -> bool {
-        if self.code_highlight_fingerprint.as_ref() != Some(expected) {
+        if self.code_state_mut().highlight_fingerprint.as_ref() != Some(expected) {
             return false;
         }
-        if self.code_highlight == result {
+        if self.code_state_mut().highlight == result {
             return false;
         }
-        self.code_highlight = result;
+        self.code_state_mut().highlight = result;
         true
     }
 
@@ -219,13 +223,13 @@ impl Block {
         &mut self,
         expected: &CodeHighlightFingerprint,
     ) -> bool {
-        if self.code_highlight_fingerprint.as_ref() != Some(expected) {
+        if self.code_state_mut().highlight_fingerprint.as_ref() != Some(expected) {
             return false;
         }
-        if self.code_highlight.is_none() {
+        if self.code_state_mut().highlight.is_none() {
             return false;
         }
-        self.code_highlight = None;
+        self.code_state_mut().highlight = None;
         true
     }
 
@@ -239,11 +243,13 @@ impl Block {
     }
 
     pub fn code_language_cursor_offset(&self) -> usize {
-        if self.code_language_selection_reversed {
-            self.code_language_selected_range.start
-        } else {
-            self.code_language_selected_range.end
-        }
+        self.code_state().map_or(0, |c| {
+            if c.language_selection_reversed {
+                c.language_selected_range.start
+            } else {
+                c.language_selected_range.end
+            }
+        })
     }
 
     pub fn code_language_range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
@@ -271,24 +277,28 @@ impl Block {
 
     pub fn move_code_language_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         let clamped = offset.min(self.code_language_text().len());
-        self.code_language_selected_range = clamped..clamped;
-        self.code_language_selection_reversed = false;
-        self.code_language_marked_range = None;
+        self.code_state_mut().language_selected_range = clamped..clamped;
+        self.code_state_mut().language_selection_reversed = false;
+        self.code_state_mut().language_marked_range = None;
         self.cursor_blink_epoch = Instant::now();
         cx.notify();
     }
 
     pub fn select_code_language_to(&mut self, offset: usize, cx: &mut Context<Self>) {
         let clamped = offset.min(self.code_language_text().len());
-        if self.code_language_selection_reversed {
-            self.code_language_selected_range.start = clamped;
+        if self.code_state_mut().language_selection_reversed {
+            self.code_state_mut().language_selected_range.start = clamped;
         } else {
-            self.code_language_selected_range.end = clamped;
+            self.code_state_mut().language_selected_range.end = clamped;
         }
-        if self.code_language_selected_range.end < self.code_language_selected_range.start {
-            self.code_language_selection_reversed = !self.code_language_selection_reversed;
-            self.code_language_selected_range =
-                self.code_language_selected_range.end..self.code_language_selected_range.start;
+        if self.code_state_mut().language_selected_range.end
+            < self.code_state_mut().language_selected_range.start
+        {
+            self.code_state_mut().language_selection_reversed =
+                !self.code_state_mut().language_selection_reversed;
+            self.code_state_mut().language_selected_range =
+                self.code_state_mut().language_selected_range.end
+                    ..self.code_state_mut().language_selected_range.start;
         }
         self.cursor_blink_epoch = Instant::now();
         cx.notify();
@@ -381,11 +391,11 @@ impl Block {
         self.record.kind = BlockKind::CodeBlock {
             language: (!normalized.is_empty()).then(|| SharedString::from(normalized)),
         };
-        self.code_language_selected_range = next_selection;
-        self.code_language_selection_reversed = selected_range_relative
+        self.code_state_mut().language_selected_range = next_selection;
+        self.code_state_mut().language_selection_reversed = selected_range_relative
             .as_ref()
             .is_some_and(|relative| relative.end < relative.start);
-        self.code_language_marked_range = next_marked;
+        self.code_state_mut().language_marked_range = next_marked;
         self.cursor_blink_epoch = Instant::now();
         self.sync_code_highlight();
 
@@ -405,9 +415,12 @@ impl Block {
             return 0;
         }
 
+        let Some(code) = self.code_state() else {
+            return 0;
+        };
         let (Some(bounds), Some(line)) = (
-            self.code_language_last_bounds.as_ref(),
-            self.code_language_last_layout.as_ref(),
+            code.language_last_bounds.as_ref(),
+            code.language_last_layout.as_ref(),
         ) else {
             return 0;
         };
@@ -421,8 +434,8 @@ impl Block {
     }
 
     pub fn reset_code_language_input_layout(&mut self) {
-        self.code_language_last_layout = None;
-        self.code_language_last_bounds = None;
-        self.code_language_is_selecting = false;
+        self.code_state_mut().language_last_layout = None;
+        self.code_state_mut().language_last_bounds = None;
+        self.code_state_mut().language_is_selecting = false;
     }
 }

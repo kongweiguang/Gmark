@@ -325,17 +325,12 @@ impl Block {
             return;
         }
         cx.stop_propagation();
-        if self.code_language_selected_range.is_empty() {
+        if self.code_state_mut().language_selected_range.is_empty() {
             let previous = self.previous_code_language_boundary(self.code_language_cursor_offset());
             self.select_code_language_to(previous, cx);
         }
-        self.replace_code_language_text_in_range(
-            self.code_language_selected_range.clone(),
-            "",
-            None,
-            false,
-            cx,
-        );
+        let range = self.code_state_mut().language_selected_range.clone();
+        self.replace_code_language_text_in_range(range, "", None, false, cx);
     }
 
     pub fn on_code_language_delete(
@@ -348,16 +343,11 @@ impl Block {
             return;
         }
         cx.stop_propagation();
-        if self.code_language_selected_range.is_empty() {
+        if self.code_state_mut().language_selected_range.is_empty() {
             let next = self.next_code_language_boundary(self.code_language_cursor_offset());
             self.select_code_language_to(next, cx);
         }
-        self.replace_code_language_text_in_range(
-            self.code_language_selected_range.clone(),
-            "",
-            None,
-            false,
-            cx,
-        );
+        let range = self.code_state_mut().language_selected_range.clone();
+        self.replace_code_language_text_in_range(range, "", None, false, cx);
     }
 }

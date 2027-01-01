@@ -138,7 +138,7 @@ impl MarkdownView {
                     return false;
                 };
                 block.update(cx, |blk, cx| {
-                    blk.math_structure_focus_handle.focus(window, cx);
+                    blk.ensure_math_structure_focus_handle(cx).focus(window, cx);
                 });
                 true
             }
@@ -148,7 +148,7 @@ impl MarkdownView {
                 };
                 let target_page = to_block_math_page(page);
                 block.update(cx, |blk, cx| {
-                    blk.math_palette_page = target_page;
+                    blk.math_state_mut().palette_page = target_page;
                     cx.notify();
                 });
                 self.bump_accessibility_revision();
@@ -174,7 +174,8 @@ impl MarkdownView {
                     return false;
                 };
                 let applied = block.update(cx, |blk, cx| {
-                    blk.math_edit_session.is_some() && blk.execute_math_palette_command(command, cx)
+                    blk.math_state_mut().edit_session.is_some()
+                        && blk.execute_math_palette_command(command, cx)
                 });
                 if applied {
                     self.commit_tree_to_shared_document(cx);
@@ -204,7 +205,7 @@ impl MarkdownView {
                     return false;
                 };
                 let applied = block.update(cx, |blk, cx| {
-                    blk.math_edit_session.is_some()
+                    blk.math_state_mut().edit_session.is_some()
                         && blk.execute_math_palette_command(
                             gmark_math_edit::MathEditCommand::InsertText(value),
                             cx,
@@ -380,14 +381,23 @@ impl MarkdownView {
     fn active_math_block(&self, cx: &App) -> Option<Entity<Block>> {
         if let Some(id) = self.active_block_id
             && let Some(block) = self.tree.block_entity_by_id(id)
-            && block.read(cx).math_edit_session.is_some()
+            && block
+                .read(cx)
+                .math_state()
+                .is_some_and(|math| math.edit_session.is_some())
         {
             return Some(block);
         }
         self.tree
             .visible_blocks()
             .iter()
-            .find(|visible| visible.entity.read(cx).math_edit_session.is_some())
+            .find(|visible| {
+                visible
+                    .entity
+                    .read(cx)
+                    .math_state()
+                    .is_some_and(|math| math.edit_session.is_some())
+            })
             .map(|visible| visible.entity.clone())
     }
 }

@@ -63,7 +63,9 @@ pub(super) fn render_math_editing_svg_content(
                         .and_then(|guard| *guard)
                         .map(|bounds| bounds.origin);
                     let _ = hit_block.update(cx, |block, cx| {
-                        block.math_structure_focus_handle.focus(window, cx);
+                        block
+                            .ensure_math_structure_focus_handle(cx)
+                            .focus(window, cx);
                         if let Some(origin) = origin
                             && font_size > 1.0
                         {
@@ -72,7 +74,7 @@ pub(super) fn render_math_editing_svg_content(
                             let em_y = ((f32::from(event.position.y - origin.y) - padding)
                                 / font_size) as f64;
                             if let Some(cursor) = hit_projection.hit_test_cursor(em_x, em_y)
-                                && let Some(session) = block.math_edit_session.as_mut()
+                                && let Some(session) = block.math_state_mut().edit_session.as_mut()
                             {
                                 let _ = session.editor_mut().set_cursor(cursor);
                             }

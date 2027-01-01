@@ -162,7 +162,7 @@ pub const fn from_block_math_page(page: MathPalettePage) -> AccessibilityMathPag
 
 /// 尝试将公式二维光标移动到矩阵/对齐环境的 `(row, column)` 单元格。
 pub fn focus_math_grid_cell(block: &mut Block, row: usize, column: usize) -> bool {
-    let Some(session) = block.math_edit_session.as_mut() else {
+    let Some(session) = block.math_state_mut().edit_session.as_mut() else {
         return false;
     };
     let current = session.editor().cursor().clone();
@@ -292,7 +292,8 @@ fn collect_virtual_rendered_lines_and_folds(
 }
 
 fn build_active_math_snapshot(block: &Block, cx: &App) -> Option<AccessibilityMath> {
-    let session = block.math_edit_session.as_ref()?;
+    let math = block.math_state()?;
+    let session = math.edit_session.as_ref()?;
     let document = session.document();
     let cursor = session.editor().cursor();
     let slot = cursor.slot();
@@ -303,7 +304,7 @@ fn build_active_math_snapshot(block: &Block, cx: &App) -> Option<AccessibilityMa
         .try_global::<I18nManager>()
         .map(I18nManager::strings)
         .unwrap_or_else(|| fallback_i18n.strings());
-    let page = from_block_math_page(block.math_palette_page);
+    let page = from_block_math_page(math.palette_page);
     Some(AccessibilityMath {
         source: document.to_latex(),
         slot_value,

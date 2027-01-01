@@ -50,11 +50,15 @@ impl Block {
         }
         self.read_only = read_only;
         self.is_selecting = false;
-        self.code_language_is_selecting = false;
-        self.code_language_menu_open = false;
+        if let Some(code) = self.code.as_mut() {
+            code.language_is_selecting = false;
+            code.language_menu_open = false;
+            code.language_marked_range = None;
+        }
         self.marked_range = None;
-        self.code_language_marked_range = None;
-        self.math_marked_range = None;
+        if let Some(math) = self.math.as_mut() {
+            math.marked_range = None;
+        }
         if read_only {
             // 只读期间可能错过释放事件，解锁后不能恢复旧手势。
             self.table_column_resize_session = None;
@@ -370,10 +374,62 @@ impl Block {
         self.quote_edge_owner = Some(owner);
     }
 
+    /// 只读访问代码块稀疏运行态（非代码块返回 `None`）。
+    pub(crate) fn code_state(&self) -> Option<&CodeBlockState> {
+        self.code.as_deref()
+    }
+
+    /// 按需初始化并返回代码块稀疏运行态的可变引用。
+    pub(crate) fn code_state_mut(&mut self) -> &mut CodeBlockState {
+        self.code.get_or_insert_with(Box::default)
+    }
+
+    /// 只读访问公式稀疏运行态（普通文本块返回 `None`）。
+    pub(crate) fn math_state(&self) -> Option<&MathBlockState> {
+        self.math.as_deref()
+    }
+
+    /// 只读返回当前结构化公式编辑会话（供无障碍与集成测试查询）。
+    pub fn math_edit_session(&self) -> Option<&crate::math_edit::MathEditSession> {
+        self.math_state().and_then(|m| m.edit_session.as_ref())
+    }
+
+    /// 只读返回当前行内公式编辑范围（供集成测试核验）。
+    pub fn math_edit_inline_range(&self) -> Option<&Range<usize>> {
+        self.math_state().and_then(|m| m.edit_inline_range.as_ref())
+    }
+
+    /// 只读返回紧凑 LaTeX 源码输入框最近一次排版边界。
+    pub fn math_source_last_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.math_state().and_then(|m| m.source_last_bounds)
+    }
+
+    /// 只读返回紧凑 LaTeX 源码输入框当前选区范围。
+    pub fn math_source_selected_range(&self) -> Range<usize> {
+        self.math_state()
+            .map_or(0..0, |m| m.source_selected_range.clone())
+    }
+
+    /// 只读返回代码块语言输入框最近一次排版边界。
+    pub fn code_language_last_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.code_state().and_then(|c| c.language_last_bounds)
+    }
+
+    /// 只读返回代码块语言输入框当前选区范围。
+    pub fn code_language_selected_range(&self) -> Range<usize> {
+        self.code_state()
+            .map_or(0..0, |c| c.language_selected_range.clone())
+    }
+
+    /// 按需初始化并返回公式稀疏运行态的可变引用。
+    pub(crate) fn math_state_mut(&mut self) -> &mut MathBlockState {
+        self.math.get_or_insert_with(Box::default)
+    }
+
     /// 判断代码块语言输入框是否持有焦点；未分配句柄时直接返回 `false`。
     pub(crate) fn is_code_language_focused(&self, window: &Window) -> bool {
-        self.code_language_focus_handle
-            .as_ref()
+        self.code_state()
+            .and_then(|code| code.language_focus_handle.as_ref())
             .is_some_and(|handle| handle.is_focused(window))
     }
 
@@ -382,21 +438,74 @@ impl Block {
         &mut self,
         cx: &mut Context<Self>,
     ) -> FocusHandle {
-        self.code_language_focus_handle
+        self.code_state_mut()
+            .language_focus_handle
             .get_or_insert_with(|| cx.focus_handle())
             .clone()
     }
 
     /// 按需分配代码块复制按钮焦点句柄。
     pub(crate) fn ensure_code_copy_focus_handle(&mut self, cx: &mut Context<Self>) -> FocusHandle {
-        self.code_copy_focus_handle
+        self.code_state_mut()
+            .copy_focus_handle
             .get_or_insert_with(|| cx.focus_handle())
             .clone()
     }
 
     /// 按需分配代码块水平滚动句柄。
     pub(crate) fn ensure_code_horizontal_scroll_handle(&mut self) -> ScrollHandle {
-        self.code_horizontal_scroll_handle
+        self.code_state_mut()
+            .horizontal_scroll_handle
+            .get_or_insert_with(ScrollHandle::new)
+            .clone()
+    }
+
+    /// 判断二维公式结构表面是否持有焦点；未分配句柄时直接返回 `false`。
+    pub fn is_math_structure_focused(&self, window: &Window) -> bool {
+        self.math_state()
+            .and_then(|math| math.structure_focus_handle.as_ref())
+            .is_some_and(|handle| handle.is_focused(window))
+    }
+
+    /// 判断紧凑 LaTeX 源码表面是否持有焦点；未分配句柄时直接返回 `false`。
+    pub fn is_math_source_focused(&self, window: &Window) -> bool {
+        self.math_state()
+            .and_then(|math| math.source_focus_handle.as_ref())
+            .is_some_and(|handle| handle.is_focused(window))
+    }
+
+    /// 只读返回已分配的紧凑 LaTeX 源码焦点句柄（供集成测试检查焦点状态）。
+    pub fn math_source_focus_handle(&self) -> Option<FocusHandle> {
+        self.math_state()
+            .and_then(|math| math.source_focus_handle.clone())
+    }
+
+    /// 按需分配二维公式结构焦点句柄，避免普通文本块承担 GPUI 句柄分配开销。
+    pub(crate) fn ensure_math_structure_focus_handle(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> FocusHandle {
+        self.math_state_mut()
+            .structure_focus_handle
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    /// 按需分配紧凑 LaTeX 源码焦点句柄。
+    pub(crate) fn ensure_math_source_focus_handle(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> FocusHandle {
+        self.math_state_mut()
+            .source_focus_handle
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    /// 按需分配二维公式舞台滚动句柄。
+    pub(crate) fn ensure_math_visual_scroll_handle(&mut self) -> ScrollHandle {
+        self.math_state_mut()
+            .visual_scroll_handle
             .get_or_insert_with(ScrollHandle::new)
             .clone()
     }

@@ -89,7 +89,7 @@ impl Block {
             crate::settings::MarkdownEditorSettings::effective_code_font_spec(theme, cx);
         let language_placeholder = SharedString::from(strings.code_language_placeholder.clone());
         let language_menu_tooltip: SharedString = strings.code_language_menu.clone().into();
-        let copy_tooltip: SharedString = if self.code_copy_feedback {
+        let copy_tooltip: SharedString = if self.code_state_mut().copy_feedback {
             strings.code_copied.clone()
         } else {
             strings.code_copy.clone()
@@ -99,7 +99,7 @@ impl Block {
             .iter()
             .enumerate()
             .map(|(index, language)| {
-                let selected = index == self.code_language_menu_selected;
+                let selected = index == self.code_state_mut().language_menu_selected;
                 div()
                     .id(SharedString::from(format!("code-language-{language}")))
                     .debug_selector(move || format!("code-language-{language}"))
@@ -124,7 +124,7 @@ impl Block {
                     .into_any_element()
             })
             .collect::<Vec<_>>();
-        let language_menu = self.code_language_menu_open.then(|| {
+        let language_menu = self.code_state_mut().language_menu_open.then(|| {
             deferred(
                 div()
                     .id("code-language-menu")
@@ -164,16 +164,20 @@ impl Block {
             .rounded(px(6.0))
             .border(px(1.0))
             // 失焦态呈无框轻胶囊，聚焦或打开菜单时呈现清晰边框。
-            .border_color(if language_focused || self.code_language_menu_open {
-                c.code_language_input_border.opacity(0.9)
-            } else {
-                gpui::transparent_black()
-            })
-            .bg(if language_focused || self.code_language_menu_open {
-                c.code_language_input_bg
-            } else {
-                wb.control_surface.opacity(0.45)
-            })
+            .border_color(
+                if language_focused || self.code_state_mut().language_menu_open {
+                    c.code_language_input_border.opacity(0.9)
+                } else {
+                    gpui::transparent_black()
+                },
+            )
+            .bg(
+                if language_focused || self.code_state_mut().language_menu_open {
+                    c.code_language_input_bg
+                } else {
+                    wb.control_surface.opacity(0.45)
+                },
+            )
             .hover(|this| this.bg(wb.control_hover))
             .focus(|this| this.border_color(wb.focus_ring))
             .key_context(BLOCK_EDITOR_CONTEXT)
@@ -252,7 +256,7 @@ impl Block {
         // GPUI SVGs do not inherit the parent `text_color`; keep the icon
         // color explicit so the copy/check glyph remains visible in every
         // built-in light and dark palette.
-        let copy_color = if self.code_copy_feedback {
+        let copy_color = if self.code_state_mut().copy_feedback {
             wb.success
         } else {
             wb.text_secondary
@@ -264,7 +268,11 @@ impl Block {
             .track_focus(&copy_focus_handle)
             .h(px(24.0))
             .min_w(px(26.0))
-            .px(px(if self.code_copy_feedback { 8.0 } else { 6.0 }))
+            .px(px(if self.code_state_mut().copy_feedback {
+                8.0
+            } else {
+                6.0
+            }))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -272,12 +280,12 @@ impl Block {
             .gap(px(4.0))
             .rounded(px(6.0))
             .border(px(1.0))
-            .border_color(if self.code_copy_feedback {
+            .border_color(if self.code_state_mut().copy_feedback {
                 wb.success.opacity(0.45)
             } else {
                 wb.control_surface.opacity(0.0)
             })
-            .when(self.code_copy_feedback, |button| {
+            .when(self.code_state_mut().copy_feedback, |button| {
                 button.bg(wb.success.opacity(0.12))
             })
             .hover(|this| this.bg(wb.control_hover))
@@ -303,7 +311,7 @@ impl Block {
             }))
             .child(
                 svg()
-                    .path(if self.code_copy_feedback {
+                    .path(if self.code_state_mut().copy_feedback {
                         CHECK_ICON
                     } else {
                         COPY_ICON
@@ -311,7 +319,7 @@ impl Block {
                     .size(px(14.0))
                     .text_color(copy_color),
             )
-            .when(self.code_copy_feedback, |button| {
+            .when(self.code_state_mut().copy_feedback, |button| {
                 button.child(SharedString::from(strings.code_copied.clone()))
             });
         let wrap_tooltip: SharedString = if zh {
