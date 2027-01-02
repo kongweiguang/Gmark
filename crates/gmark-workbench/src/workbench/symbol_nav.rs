@@ -197,6 +197,10 @@ impl Workbench {
                     || completion_cancel.load(Ordering::Acquire)
                     || !root_matches
                 {
+                    if !root_matches && wb.symbol_navigation.generation == generation {
+                        wb.symbol_navigation.task = None;
+                        wb.symbol_navigation.cancel = None;
+                    }
                     return;
                 }
                 wb.symbol_navigation.task = None;

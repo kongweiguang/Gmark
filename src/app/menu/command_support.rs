@@ -100,31 +100,59 @@ pub(super) fn toggle_document_sidebar_for_window(window_id: WindowId, cx: &mut A
 }
 
 pub(crate) fn prompt_open_folder_in_window(window_id: WindowId, cx: &mut App) {
-    let prompt_title = cx
-        .global::<I18nManager>()
-        .strings()
-        .menu_open_folder
-        .clone();
+    let strings = cx.global::<I18nManager>().strings();
+    let prompt_title = strings.menu_open_folder.clone();
+    let open_failed_title = strings.open_failed_title.clone();
     let prompt = cx.prompt_for_paths(PathPromptOptions {
         files: false,
         directories: true,
         multiple: false,
         prompt: Some(prompt_title.into()),
     });
-    cx.spawn(async move |cx| {
-        if let Ok(Ok(Some(paths))) = prompt.await
-            && let Some(folder) = paths.into_iter().next()
-        {
-            cx.update(move |cx| {
-                if let Some(slots) = DesktopComposition::window_slots(window_id, cx) {
-                    let _ = slots.workspace_sidebar.update(cx, |sidebar, cx| {
-                        sidebar.set_root(folder, cx);
+    cx.spawn(async move |cx| match prompt.await {
+        Ok(Ok(Some(paths))) => {
+            if let Some(folder) = paths.into_iter().next() {
+                cx.update(move |cx| {
+                    let Some(slots) = DesktopComposition::window_slots(window_id, cx) else {
+                        return;
+                    };
+                    let focus_handle = slots.workspace_sidebar.update(cx, |sidebar, cx| {
+                        sidebar.set_root(folder.clone(), cx);
                         sidebar.set_open(true, cx);
+                        sidebar.set_active_tab(
+                            gmark_workbench::workspace::WorkspaceSidebarTab::Files,
+                            cx,
+                        );
+                        sidebar.focus_handle(cx)
                     });
+                    if let Ok(focus_handle) = focus_handle
+                        && let Some(handle) = cx
+                            .windows()
+                            .into_iter()
+                            .find(|h| h.window_id() == window_id)
+                    {
+                        let title = super::windows::folder_window_title(&folder);
+                        let _ = handle.update(cx, |_view, window, cx| {
+                            window.set_window_title(&title);
+                            window.focus(&focus_handle, cx);
+                        });
+                    }
+                    notify_workbench_sidebar_change(window_id, cx);
                     cx.refresh_windows();
-                }
+                });
+            }
+        }
+        Ok(Ok(None)) => {}
+        Ok(Err(error)) => {
+            cx.update(move |cx| {
+                let window = cx
+                    .windows()
+                    .into_iter()
+                    .find(|h| h.window_id() == window_id);
+                show_window_prompt(window, &open_failed_title, &error.to_string(), cx);
             });
         }
+        Err(_) => {}
     })
     .detach();
 }
@@ -143,16 +171,20 @@ pub(super) fn prompt_open_folder_for_app(cx: &mut App) {
         multiple: false,
         prompt: Some(prompt_title.into()),
     });
-    cx.spawn(async move |cx| {
-        if let Ok(Ok(Some(paths))) = prompt.await
-            && let Some(folder) = paths.into_iter().next()
-        {
-            cx.update(move |cx| {
-                let _ = open_input_paths_in_windows(cx, &[folder]);
-                install_menus(cx);
-                cx.refresh_windows();
-            });
+    cx.spawn(async move |cx| match prompt.await {
+        Ok(Ok(Some(paths))) => {
+            if let Some(folder) = paths.into_iter().next() {
+                cx.update(move |cx| {
+                    let _ = open_input_paths_in_windows(cx, &[folder]);
+                    install_menus(cx);
+                    cx.refresh_windows();
+                });
+            }
         }
+        Ok(Err(error)) => {
+            eprintln!("failed to open folder picker: {error}");
+        }
+        Ok(Ok(None)) | Err(_) => {}
     })
     .detach();
 }

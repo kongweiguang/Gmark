@@ -20,9 +20,11 @@ mod session;
 #[cfg(test)]
 pub(crate) use folder::{
     LaunchInputPlan, classify_launch_input_paths, classify_launch_input_paths_with,
-    folder_window_title, resolve_folder_initial_files,
+    resolve_folder_initial_files,
 };
-pub(crate) use folder::{open_folder_in_new_window, open_input_paths_in_windows};
+pub(crate) use folder::{
+    folder_window_title, open_folder_in_new_window, open_input_paths_in_windows,
+};
 pub(crate) use open::default_loading_policy;
 pub(crate) use open::{
     PreparedPagedRecovery, PreparedRecoveredDocument, open_editor_window, open_file_in_new_window,

@@ -14,7 +14,7 @@
 //! - `scan_single_directory_children` loads strictly one level of direct children so expanding
 //!   any lazy directory (ignored or budget/depth-deferred) stays O(direct children).
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -25,7 +25,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 
 use super::super::gitignore::GitIgnoreStack;
 use super::super::paths::{
-    is_symlink_or_junction, path_identity_eq, path_identity_is_within,
+    is_symlink_or_junction, path_identity_eq, path_identity_is_within, path_identity_key,
     strip_windows_verbatim_prefix, workspace_entry_is_hidden,
 };
 use super::{
@@ -99,6 +99,9 @@ pub fn scan_workspace(
     scan_workspace_with_gitignore(path, options, cancelled).map(|(result, _)| result)
 }
 
+/// Map from normalized directory identity key to the compiled `.gitignore` stack active at that directory (root plus any subdirectories with `.gitignore`).
+pub(crate) type WorkspaceGitIgnoreMap = HashMap<String, Arc<GitIgnoreStack>>;
+
 /// Scans ONLY the direct children of the workspace root with a single `read_dir` syscall so the sidebar can paint immediately on folder open.
 ///
 /// Child directories are left as lazily expandable (`children_loaded = false`, `has_children = true`) with zero per-subdirectory peeks,
@@ -107,7 +110,7 @@ pub fn scan_workspace_root_preview(
     path: &Path,
     options: &WorkspaceScanOptions,
     cancelled: &AtomicBool,
-) -> Result<(WorkspaceScanResult, Arc<GitIgnoreStack>)> {
+) -> Result<(WorkspaceScanResult, WorkspaceGitIgnoreMap)> {
     if cancelled.load(Ordering::Acquire) {
         bail!("workspace scan cancelled");
     }
@@ -121,8 +124,10 @@ pub fn scan_workspace_root_preview(
         );
     }
 
-    let mut gitignore = GitIgnoreStack::new(&root_path);
+    let mut gitignore = GitIgnoreStack::new_canonical(root_path.clone());
     gitignore.push_dir(&root_path);
+    let mut gitignores = WorkspaceGitIgnoreMap::new();
+    gitignores.insert(path_identity_key(&root_path), Arc::new(gitignore.clone()));
     let max_inspected = options.max_entries.saturating_mul(8).max(16_384);
     let mut inspected_entries = 0usize;
     let mut dir_ctx = DirScanCtx {
@@ -131,6 +136,26 @@ pub fn scan_workspace_root_preview(
         inspected_entries: &mut inspected_entries,
         max_inspected,
     };
+
+    if options.max_depth == 0 {
+        fs::read_dir(&root_path)
+            .with_context(|| format!("failed to read workspace root '{}'", root_path.display()))?;
+        let has_visible = dir_has_visible_child(&mut dir_ctx, &root_path)?;
+        let mut root_node = make_dir_node(&root_path);
+        root_node.children_loaded = !has_visible;
+        root_node.has_children = has_visible;
+        return Ok((
+            WorkspaceScanResult {
+                root: root_path,
+                tree: root_node,
+                all_files: Vec::new(),
+                truncated: has_visible,
+                truncated_dirs: Vec::new(),
+            },
+            gitignores,
+        ));
+    }
+
     let batch = match read_direct_entries(
         &mut dir_ctx,
         &root_path,
@@ -189,16 +214,16 @@ pub fn scan_workspace_root_preview(
             truncated,
             truncated_dirs,
         },
-        Arc::new(gitignore),
+        gitignores,
     ))
 }
 
-/// Runs the bounded breadth-first workspace scan and also returns the compiled root `.gitignore` stack for watcher filtering.
+/// Runs the bounded breadth-first workspace scan and also returns compiled root + nested `.gitignore` stacks for watcher filtering.
 pub(crate) fn scan_workspace_with_gitignore(
     path: &Path,
     options: &WorkspaceScanOptions,
     cancelled: &AtomicBool,
-) -> Result<(WorkspaceScanResult, Arc<GitIgnoreStack>)> {
+) -> Result<(WorkspaceScanResult, WorkspaceGitIgnoreMap)> {
     if cancelled.load(Ordering::Acquire) {
         bail!("workspace scan cancelled");
     }
@@ -211,16 +236,23 @@ pub(crate) fn scan_workspace_with_gitignore(
             root_path.display()
         );
     }
-    // Verifies the root directory is readable before applying any limits, avoiding misreporting a permissionless root as an empty workspace.
-    fs::read_dir(&root_path)
-        .with_context(|| format!("failed to read workspace root '{}'", root_path.display()))?;
+    if options.max_entries == 0 || options.max_depth == 0 {
+        // Verifies the root directory is readable before applying zero limits, avoiding misreporting a permissionless root as empty.
+        fs::read_dir(&root_path)
+            .with_context(|| format!("failed to read workspace root '{}'", root_path.display()))?;
+    }
 
     let mut root_node = make_dir_node(&root_path);
     let mut entry_count = 0usize;
     let mut all_files = Vec::new();
     let mut truncated = false;
     let mut truncated_dirs: Vec<PathBuf> = Vec::new();
-    let mut root_gitignore: Option<Arc<GitIgnoreStack>> = None;
+    let mut gitignores = WorkspaceGitIgnoreMap::new();
+    let expanded_keys: HashSet<String> = options
+        .expanded_paths
+        .iter()
+        .map(|p| path_identity_key(p))
+        .collect();
     let max_inspected = options.max_entries.saturating_mul(8).max(16_384);
     let mut inspected_entries = 0usize;
 
@@ -230,7 +262,7 @@ pub(crate) fn scan_workspace_with_gitignore(
         dir_path: root_path.clone(),
         depth: 0,
         parent_ignored: false,
-        gitignore: GitIgnoreStack::new(&root_path),
+        gitignore: GitIgnoreStack::new_canonical(root_path.clone()),
     });
 
     while let Some(task) = queue.pop_front() {
@@ -272,31 +304,41 @@ pub(crate) fn scan_workspace_with_gitignore(
         }
 
         let remaining = options.max_entries.saturating_sub(entry_count);
-        // Budget already exhausted before reading this directory: defer non-empty subdirs cleanly.
+        // Budget already exhausted before reading this directory: defer queued subdirs immediately without peek storms.
         if remaining == 0 {
-            let has_visible = dir_has_visible_child(&mut dir_ctx, &task.dir_path)?;
-            if let Some(node) = node_at_path_mut(&mut root_node, &task.node_path) {
-                if task.depth == 0 {
+            if task.depth == 0 {
+                let has_visible = dir_has_visible_child(&mut dir_ctx, &task.dir_path)?;
+                if let Some(node) = node_at_path_mut(&mut root_node, &task.node_path) {
                     node.children_loaded = true;
                     node.has_children = false;
-                } else {
-                    node.children_loaded = !has_visible;
-                    node.has_children = has_visible;
                 }
-            }
-            if has_visible {
-                truncated = true;
-                if task.depth == 0 {
+                if has_visible {
+                    truncated = true;
                     push_unique_dir(&mut truncated_dirs, &root_path);
                 }
+                continue;
             }
-            continue;
+            truncated = true;
+            if let Some(node) = node_at_path_mut(&mut root_node, &task.node_path) {
+                node.children_loaded = false;
+                node.has_children = true;
+            }
+            for pending in queue.drain(..) {
+                if let Some(node) = node_at_path_mut(&mut root_node, &pending.node_path) {
+                    node.children_loaded = false;
+                    node.has_children = true;
+                }
+            }
+            break;
         }
 
         let mut gitignore = task.gitignore;
-        gitignore.push_dir(&task.dir_path);
-        if task.depth == 0 {
-            root_gitignore = Some(Arc::new(gitignore.clone()));
+        let pushed_gitignore = gitignore.push_dir(&task.dir_path);
+        if task.depth == 0 || pushed_gitignore {
+            gitignores.insert(
+                path_identity_key(&task.dir_path),
+                Arc::new(gitignore.clone()),
+            );
         }
 
         let batch = match read_direct_entries(
@@ -366,11 +408,8 @@ pub(crate) fn scan_workspace_with_gitignore(
             if entry.is_dir {
                 let mut child = make_dir_node(&entry.path);
                 child.ignored = entry.ignored;
-                let should_eager_scan = !entry.ignored
-                    || options
-                        .expanded_paths
-                        .iter()
-                        .any(|p| path_identity_eq(&entry.path, p));
+                let should_eager_scan =
+                    !entry.ignored || expanded_keys.contains(&path_identity_key(&entry.path));
                 if should_eager_scan {
                     let child_index = node.children.len();
                     node.children.push(child);
@@ -441,8 +480,9 @@ pub(crate) fn scan_workspace_with_gitignore(
         sort_workspace_tree(&mut root_node);
     }
     sort_all_files(&root_path, &mut all_files);
-    let root_gitignore = root_gitignore.unwrap_or_else(|| {
-        let mut stack = GitIgnoreStack::new(&root_path);
+    let root_key = path_identity_key(&root_path);
+    gitignores.entry(root_key).or_insert_with(|| {
+        let mut stack = GitIgnoreStack::new_canonical(root_path.clone());
         stack.push_dir(&root_path);
         Arc::new(stack)
     });
@@ -455,18 +495,15 @@ pub(crate) fn scan_workspace_with_gitignore(
             truncated,
             truncated_dirs,
         },
-        root_gitignore,
+        gitignores,
     ))
 }
 
-/// Sorts indexed workspace files by case-insensitive relative display path with exact-case tiebreak.
+/// Sorts indexed workspace files by precomputed case-insensitive relative display path with exact-case tiebreak.
 fn sort_all_files(root_path: &Path, all_files: &mut [PathBuf]) {
-    all_files.sort_by(|left, right| {
-        let l = relative_display(root_path, left);
-        let r = relative_display(root_path, right);
-        l.to_lowercase()
-            .cmp(&r.to_lowercase())
-            .then_with(|| l.cmp(&r))
+    all_files.sort_by_cached_key(|path| {
+        let display = relative_display(root_path, path);
+        (display.to_lowercase(), display)
     });
 }
 
@@ -709,18 +746,14 @@ fn read_direct_entries(
     }))
 }
 
-/// Sorts single-level scan results by "directories first, case-insensitive name, path as tiebreak", keeping direct children ordered at each level after tree insertion.
+/// Sorts single-level scan results by "directories first, case-insensitive name, path as tiebreak" using precomputed sort keys.
 fn sort_scan_entries(entries: &mut [ScanEntry]) {
-    entries.sort_by(|left, right| {
-        right
-            .is_dir
-            .cmp(&left.is_dir)
-            .then_with(|| {
-                path_label(&left.path)
-                    .to_lowercase()
-                    .cmp(&path_label(&right.path).to_lowercase())
-            })
-            .then_with(|| left.path.cmp(&right.path))
+    entries.sort_by_cached_key(|entry| {
+        (
+            !entry.is_dir,
+            path_label(&entry.path).to_lowercase(),
+            entry.path.clone(),
+        )
     });
 }
 

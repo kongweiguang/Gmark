@@ -9,7 +9,7 @@
 //! - when only directories are passed and a `README.md` exists at the root, it opens automatically in the workspace window for instant reading,
 //!   otherwise a clean unnamed page opens, with the left workspace file tree always expanded.
 
-use super::open::{default_loading_policy, open_file_in_new_window, window_options_for};
+use super::open::{open_file_in_new_window, window_options_for};
 use super::open_flow::{
     FILE_OPEN_DEADLINE, OpenCancellation, mount_prepared_file_outcome, prepare_file_open,
 };
@@ -136,7 +136,7 @@ pub(crate) fn open_folder_in_new_window_with_files(
     explicit_files: &[PathBuf],
 ) -> anyhow::Result<()> {
     let composition = DesktopComposition::ensure(cx);
-    let loading = default_loading_policy();
+    let loading = DesktopComposition::live_loading_policy(cx);
     let title = folder_window_title(folder);
     let options = window_options_for(cx, title, None);
 
@@ -173,9 +173,17 @@ fn spawn_folder_initial_files(
     cx.spawn(async move |cx| {
         let worker_folder = folder_root.clone();
         let worker_explicit = explicit_files.clone();
+        let is_auto_readme = explicit_files.is_empty();
         let worker_cancellation = cancellation.clone();
+        let target_path_slot = Arc::new(std::sync::Mutex::new(explicit_files.first().cloned()));
+        let worker_target_slot = Arc::clone(&target_path_slot);
         let operation = cx.background_spawn(async move {
             let resolved_files = resolve_folder_initial_files(&worker_folder, &worker_explicit);
+            if let Ok(mut slot) = worker_target_slot.lock()
+                && let Some(first) = resolved_files.first()
+            {
+                *slot = Some(first.clone());
+            }
             let mut prepared = Vec::with_capacity(resolved_files.len());
             for path in resolved_files {
                 let item = prepare_file_open(
@@ -202,11 +210,37 @@ fn spawn_folder_initial_files(
                 ))
             }
         };
+        let failed_target = target_path_slot
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+            .unwrap_or_else(|| folder_root.clone());
         cx.update(move |cx| {
             let mut opened_recent_paths = Vec::new();
             let composition = DesktopComposition::ensure(cx);
+            let root_still_matches = DesktopComposition::window_slots(handle.window_id(), cx)
+                .and_then(|slots| {
+                    slots
+                        .workspace_sidebar
+                        .read_with(cx, |s, _| s.workspace_root())
+                        .ok()
+                        .flatten()
+                })
+                .is_some_and(|current| {
+                    gmark_workbench::workspace::normalize_workspace_path(&current)
+                        == gmark_workbench::workspace::normalize_workspace_path(&folder_root)
+                });
             let _ = handle.update(cx, |wb, window, cx| {
                 let pane_id = wb.focused_pane_id();
+                let pane_tab_count = wb
+                    .pane_tree()
+                    .pane(pane_id)
+                    .map_or(0, |leaf| leaf.tabs().len());
+                // Do not clobber tabs or mount an old auto-discovered README if the user already switched roots or opened files.
+                if is_auto_readme && (!root_still_matches || pane_tab_count > 0) {
+                    return;
+                }
+                let mut mounted_first = None;
                 match result {
                     Ok(prepared_list) => {
                         for prepared in prepared_list {
@@ -216,6 +250,10 @@ fn spawn_folder_initial_files(
                                     | OpenRouteOutcome::Failed { .. }
                             );
                             let path = prepared.path;
+                            let before_count = wb
+                                .pane_tree()
+                                .pane(pane_id)
+                                .map_or(0, |leaf| leaf.tabs().len());
                             mount_prepared_file_outcome(
                                 wb,
                                 prepared.outcome,
@@ -224,13 +262,19 @@ fn spawn_folder_initial_files(
                                 window,
                                 cx,
                             );
+                            if mounted_first.is_none()
+                                && let Some(leaf) = wb.pane_tree().pane(pane_id)
+                                && leaf.tabs().len() > before_count
+                            {
+                                mounted_first = leaf.tabs().last().map(|t| t.tab_id);
+                            }
                             if succeeded {
                                 opened_recent_paths.push(path);
                             }
                         }
                     }
                     Err(error) => {
-                        let first_path = explicit_files.first().cloned().unwrap_or(folder_root);
+                        let first_path = failed_target;
                         let reason = error.to_string();
                         let ext = first_path
                             .extension()
@@ -253,16 +297,18 @@ fn spawn_folder_initial_files(
                         }
                     }
                 }
-                if let Some(first_tab) = wb
+                if let Some(tab_id) = mounted_first {
+                    let _ = wb.set_active_tab(pane_id, tab_id, window, cx);
+                } else if wb
                     .pane_tree()
                     .pane(pane_id)
-                    .and_then(|leaf| leaf.tabs().first().map(|tab| tab.tab_id))
+                    .is_some_and(|leaf| leaf.tabs().is_empty())
+                    && let Err(error) = wb.open_new_untitled_tab(Some(pane_id), window, cx)
                 {
-                    let _ = wb.set_active_tab(pane_id, first_tab, window, cx);
-                } else {
-                    let _ = wb.open_new_untitled_tab(Some(pane_id), window, cx);
+                    eprintln!(
+                        "failed to open initial untitled tab for workspace window: {error:#}"
+                    );
                 }
-                window.activate_window();
                 cx.notify();
             });
             for path in opened_recent_paths {

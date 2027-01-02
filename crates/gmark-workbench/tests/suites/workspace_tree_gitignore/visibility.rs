@@ -329,8 +329,8 @@ fn lazy_load_truncation_propagates_to_scan_truncated() {
     );
 }
 
-/// R2 regression: dropping a folder when root is None routes to open-folder
-/// instead of silently discarding it.
+/// R2 regression: dropping a folder when root is None mounts that folder directly
+/// instead of discarding it or popping up the OS picker dialog.
 #[gpui::test]
 fn no_root_folder_drop_routes_to_open_folder(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -361,11 +361,27 @@ fn no_root_folder_drop_routes_to_open_folder(cx: &mut TestAppContext) {
             view.handle_external_drop(vec![dropped_dir.clone()], window, cx);
         });
     });
+    visual_cx.run_until_parked();
 
     assert!(
-        open_folder_called.load(std::sync::atomic::Ordering::Acquire),
-        "dropping a folder with no root must trigger the open-folder callback"
+        !open_folder_called.load(std::sync::atomic::Ordering::Acquire),
+        "dropping a folder with no root must mount it directly instead of opening the OS picker"
     );
+    visual_cx.update(|_window, cx| {
+        sidebar.read_with(cx, |view, cx| {
+            let root = view.workspace_root().expect("dropped folder mounted");
+            assert_eq!(
+                normalize_workspace_path(&root),
+                normalize_workspace_path(&dropped_dir)
+            );
+            assert!(
+                view.visible_rows(cx)
+                    .iter()
+                    .any(|row| row.label == "file.txt"),
+                "dropped folder contents must render after scan completes"
+            );
+        });
+    });
 }
 
 /// R2 regression: copy completion surfaces a localized notice from format_drop_copy_notice.

@@ -20,7 +20,7 @@ use gpui::{Context, ScrollStrategy, prelude::*};
 use super::paths::{file_node_id, path_identity_eq, path_identity_is_within, path_identity_key};
 use super::tree::{
     WorkspaceScanState, WorkspaceTreeKind, WorkspaceTreeNode, scan_single_directory_children,
-    scan_workspace_root_preview, scan_workspace_with_gitignore, sort_workspace_tree,
+    scan_workspace_root_preview, scan_workspace_with_gitignore,
 };
 use super::view::{TreeRevision, WorkspaceSidebarView};
 
@@ -30,16 +30,19 @@ pub(super) const MAX_CONCURRENT_LAZY_LOADS: usize = 4;
 impl WorkspaceSidebarView {
     /// Runs a two-stage progressive background scan (instant root preview when `file_tree` is empty, then full bounded BFS) on an already-normalized root.
     ///
-    /// Preserves `pending_reveal_target` across same-root refreshes so debounced external watcher updates never abort an active reveal flow.
+    /// Separates `scan_job_id` from `TreeRevision` epochs: Stage 2 bumps `scan_generation` and invalidates any in-flight Stage 1 lazy loads
+    /// before applying its full snapshot (while preserving already-loaded expanded subtrees so expanding a folder mid-scan never flickers).
     pub(super) fn start_scan_normalized(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         if let Some(prev) = self.scan_cancel.take() {
             prev.store(true, Ordering::Release);
         }
         // Cancel and invalidate ALL in-flight lazy loads on every full scan.
         self.cancel_all_lazy_loads();
-        let generation = self.scan_generation.wrapping_add(1);
-        self.scan_generation = generation;
-        self.tree_revision = TreeRevision::new(&root, generation);
+        self.scan_job_id = self.scan_job_id.wrapping_add(1);
+        let job_id = self.scan_job_id;
+        let preview_generation = self.scan_generation.wrapping_add(1);
+        self.scan_generation = preview_generation;
+        self.tree_revision = TreeRevision::new(&root, preview_generation);
         let start_mutation_revision = self.workspace_mutation_revision;
         let origin_root_key = path_identity_key(&root);
         // Fresh cancel flag for the next generation of lazy loads.
@@ -47,7 +50,9 @@ impl WorkspaceSidebarView {
         self.last_revealed_row_index = None;
         let cancel = Arc::new(AtomicBool::new(false));
         self.scan_cancel = Some(Arc::clone(&cancel));
-        self.scan_state = WorkspaceScanState::Scanning { generation };
+        self.scan_state = WorkspaceScanState::Scanning {
+            generation: preview_generation,
+        };
         let needs_preview = self.file_tree.is_none();
         let initial_options = self.scan_options();
         self.scan_task = Some(cx.spawn(async move |this, cx| {
@@ -67,17 +72,25 @@ impl WorkspaceSidebarView {
                     .await;
                 let mut should_continue = true;
                 let _ = this.update(cx, |view, cx| {
-                    if view.scan_generation != generation {
+                    if view.scan_job_id != job_id {
                         should_continue = false;
                         return;
                     }
+                    let same_root = view.root.as_deref().map(path_identity_key).as_deref()
+                        == Some(origin_root_key.as_str());
+                    if same_root && view.workspace_mutation_revision != start_mutation_revision {
+                        // Coalesce immediately without wasting a full Stage 2 BFS that would be discarded on completion.
+                        should_continue = false;
+                        if let Some(current_root) = view.root.clone() {
+                            view.start_scan_normalized(current_root, cx);
+                        }
+                        return;
+                    }
                     match preview {
-                        Ok((result, root_gitignore)) => {
-                            view.update_watcher_gitignore(Some(root_gitignore));
-                            if view.file_tree.is_none()
-                                && view.workspace_mutation_revision == start_mutation_revision
-                            {
-                                view.apply_preview_scan_result(result, generation, cx);
+                        Ok((result, gitignores)) => {
+                            view.update_watcher_gitignores(gitignores);
+                            if view.file_tree.is_none() {
+                                view.apply_preview_scan_result(result, preview_generation, cx);
                             }
                             full_options = view.scan_options();
                         }
@@ -86,7 +99,7 @@ impl WorkspaceSidebarView {
                             if !cancel.load(Ordering::Acquire) {
                                 view.scan_task = None;
                                 view.scan_state = WorkspaceScanState::Failed {
-                                    generation,
+                                    generation: preview_generation,
                                     error: error.to_string(),
                                 };
                                 cx.notify();
@@ -104,12 +117,12 @@ impl WorkspaceSidebarView {
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if view.scan_generation != generation {
+                if view.scan_job_id != job_id {
                     return;
                 }
                 view.scan_task = None;
                 match scanned {
-                    Ok((result, root_gitignore)) => {
+                    Ok((mut result, gitignores)) => {
                         let same_root = view.root.as_deref().map(path_identity_key).as_deref()
                             == Some(origin_root_key.as_str());
                         if same_root && view.workspace_mutation_revision != start_mutation_revision
@@ -121,12 +134,35 @@ impl WorkspaceSidebarView {
                             }
                             return;
                         }
-                        view.update_watcher_gitignore(Some(root_gitignore));
-                        view.apply_scan_result(result, generation, cx);
+                        // Advance the revision epoch before applying Stage 2 so any late Stage 1 lazy loads are cleanly discarded.
+                        view.cancel_all_lazy_loads();
+                        view.lazy_cancel = Some(Arc::new(AtomicBool::new(false)));
+                        let full_generation = view.scan_generation.wrapping_add(1);
+                        view.scan_generation = full_generation;
+                        view.tree_revision = TreeRevision::new(&result.root, full_generation);
+                        if same_root
+                            && needs_preview
+                            && let Some(old_tree) = view.file_tree.as_ref()
+                        {
+                            let mut existing_keys: HashSet<String> = result
+                                .all_files
+                                .iter()
+                                .map(|p| path_identity_key(p))
+                                .collect();
+                            preserve_loaded_expanded_subtrees(
+                                old_tree,
+                                &mut result.tree,
+                                &view.expanded,
+                                &mut result.all_files,
+                                &mut existing_keys,
+                            );
+                        }
+                        view.update_watcher_gitignores(gitignores);
+                        view.apply_scan_result(result, full_generation, cx);
                     }
                     Err(error) => {
                         view.scan_state = WorkspaceScanState::Failed {
-                            generation,
+                            generation: preview_generation,
                             error: error.to_string(),
                         };
                     }
@@ -139,8 +175,8 @@ impl WorkspaceSidebarView {
 
     /// Applies the Stage 1 root-only preview snapshot so the sidebar renders immediately while Stage 2 runs the full BFS scan.
     ///
-    /// Keeps `scan_state` in `Scanning { generation }` while advancing `applied_revision` to the current generation so users can
-    /// click and lazy-expand any root directory immediately before the background scan finishes.
+    /// Keeps `scan_state` in `Scanning { generation }` while advancing `applied_revision` so users can immediately expand root dirs;
+    /// `advance_pending_reveal` explicitly checks `scan_state` so reveals wait cleanly for Stage 2.
     pub(super) fn apply_preview_scan_result(
         &mut self,
         result: super::tree::WorkspaceScanResult,
@@ -174,6 +210,7 @@ impl WorkspaceSidebarView {
         self.applied_revision = super::view::TreeRevision::new(&result.root, generation);
         self.rebuild_visible_rows();
         self.sync_slot_mirror();
+        self.reconcile_expanded_unloaded_dirs(cx);
         cx.notify();
     }
 
@@ -271,8 +308,10 @@ impl WorkspaceSidebarView {
             return;
         }
 
-        // While a full scan is in flight, reveal must not terminate early; wait for the new snapshot to be applied before continuing or backfilling ancestors (BUG-038).
-        if self.applied_revision != self.tree_revision {
+        // While a full scan (including Stage 2 after preview) is in flight, reveal must not terminate early; wait for the new snapshot to be applied before continuing (BUG-038).
+        if self.applied_revision != self.tree_revision
+            || matches!(self.scan_state, WorkspaceScanState::Scanning { .. })
+        {
             return;
         }
         // All available ancestors are loaded; enter a definitive terminal state whether or not the target exists.
@@ -555,12 +594,65 @@ impl WorkspaceSidebarView {
         if let Some(tree) = self.file_tree.as_mut()
             && let Some(node) = find_node_by_path_mut(tree, dir)
         {
+            // `scan_single_directory_children` already returns direct children sorted.
             node.children = children;
             node.children_loaded = true;
             node.has_children = !node.children.is_empty();
-            sort_workspace_tree(node);
         }
         self.rebuild_visible_rows();
+    }
+}
+
+/// Transfers already-loaded expanded subtrees from Stage 1 into Stage 2 when Stage 2 left them unloaded,
+/// preventing flash-collapse and duplicate disk reads when users expand ignored directories mid-scan.
+fn preserve_loaded_expanded_subtrees(
+    old_node: &WorkspaceTreeNode,
+    new_node: &mut WorkspaceTreeNode,
+    expanded: &HashSet<String>,
+    all_files: &mut Vec<PathBuf>,
+    existing_keys: &mut HashSet<String>,
+) {
+    if !old_node.is_directory() || !new_node.is_directory() {
+        return;
+    }
+    if expanded.contains(&new_node.id) && !new_node.children_loaded && old_node.children_loaded {
+        new_node.children = old_node.children.clone();
+        new_node.children_loaded = true;
+        new_node.has_children = !new_node.children.is_empty();
+        collect_indexable_files(&new_node.children, all_files, existing_keys);
+        return;
+    }
+    for new_child in &mut new_node.children {
+        if !new_child.is_directory() {
+            continue;
+        }
+        if let Some(old_child) = old_node
+            .children
+            .iter()
+            .find(|c| c.is_directory() && path_identity_eq(c.path(), new_child.path()))
+        {
+            preserve_loaded_expanded_subtrees(
+                old_child,
+                new_child,
+                expanded,
+                all_files,
+                existing_keys,
+            );
+        }
+    }
+}
+
+fn collect_indexable_files(
+    nodes: &[WorkspaceTreeNode],
+    all_files: &mut Vec<PathBuf>,
+    existing_keys: &mut HashSet<String>,
+) {
+    for node in nodes {
+        if node.is_directory() {
+            collect_indexable_files(&node.children, all_files, existing_keys);
+        } else if !node.ignored && existing_keys.insert(path_identity_key(node.path())) {
+            all_files.push(node.path().to_path_buf());
+        }
     }
 }
 
@@ -573,7 +665,7 @@ fn row_target_path(row: &super::tree::VisibleTreeRow, target: &Path) -> PathBuf 
         .unwrap_or_else(|| row.path().to_path_buf())
 }
 
-/// Finds a node in the tree by path identity (immutable, zero filesystem I/O).
+/// Finds a node in the tree by path identity with prefix pruning (zero filesystem I/O).
 pub(super) fn find_node_by_path<'a>(
     node: &'a WorkspaceTreeNode,
     target: &Path,
@@ -581,18 +673,24 @@ pub(super) fn find_node_by_path<'a>(
     if path_identity_eq(node.path(), target) {
         return Some(node);
     }
+    if !node.is_directory() || !path_identity_is_within(target, node.path()) {
+        return None;
+    }
     node.children
         .iter()
         .find_map(|child| find_node_by_path(child, target))
 }
 
-/// Finds a node in the tree by path identity (mutable, zero filesystem I/O).
+/// Finds a node in the tree by path identity with prefix pruning (mutable, zero filesystem I/O).
 pub(super) fn find_node_by_path_mut<'a>(
     node: &'a mut WorkspaceTreeNode,
     target: &Path,
 ) -> Option<&'a mut WorkspaceTreeNode> {
     if path_identity_eq(node.path(), target) {
         return Some(node);
+    }
+    if !node.is_directory() || !path_identity_is_within(target, node.path()) {
+        return None;
     }
     node.children
         .iter_mut()

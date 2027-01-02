@@ -260,6 +260,44 @@ impl QuickOpenView {
         self.select_next_inner(Some(window), cx);
     }
 
+    /// Live-refreshes file candidates when background scanning finishes (e.g. Stage 1 → Stage 2) while Quick Open is already open.
+    pub fn update_candidates(
+        &mut self,
+        candidates: Vec<QuickOpenCandidate>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.open {
+            return;
+        }
+        self.candidates = candidates;
+        self.candidate_keys = self
+            .candidates
+            .iter()
+            .map(CandidateSearchKey::from_candidate)
+            .collect();
+        if self.mode == QuickOpenMode::Files {
+            let query = self.input.read(cx).text().to_owned();
+            let trimmed = match parse_quick_open_query(&query) {
+                ParsedQuickOpenQuery::Files { query, .. } => query,
+                _ => query,
+            };
+            let trimmed = trimmed.trim();
+            self.filtered = filter_quick_open_candidates_with_keys(
+                &self.candidates,
+                &self.candidate_keys,
+                trimmed,
+            );
+            self.last_file_query = Some(trimmed.to_owned());
+            if self.filtered.is_empty() {
+                self.selected = 0;
+            } else {
+                self.selected = self.selected.min(self.filtered.len() - 1);
+            }
+            self.sync_overlay_snapshot(cx);
+            cx.notify();
+        }
+    }
+
     /// Closes Quick Open, restores any live symbol preview, then restores the original focus.
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let owns_overlay = self.owns_active_overlay(cx);

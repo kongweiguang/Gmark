@@ -250,12 +250,15 @@ fn event_filter_suppresses_collapsed_gitignored_dir_and_allows_root_or_expanded_
     let temp = TempDir::new().expect("temp dir");
     let root = normalize_workspace_path(temp.path());
     fs::write(root.join(".gitignore"), "target/\n").expect("gitignore");
-    let mut gitignore = GitIgnoreStack::new(&root);
+    let mut gitignore = super::super::gitignore::GitIgnoreStack::new(&root);
     gitignore.push_dir(&root);
 
+    let mut gitignores = WorkspaceGitIgnoreMap::new();
+    gitignores.insert(path_identity_key(&root), Arc::new(gitignore));
     let mut filter = WatcherFilterState {
-        root_gitignore: Some(Arc::new(gitignore)),
-        expanded_ignored_dir_keys: HashSet::new(),
+        gitignores,
+        collapsed_ignored_dir_keys: HashSet::new(),
+        expanded_dir_keys: HashSet::new(),
     };
 
     // Descendants of a collapsed ignored directory are suppressed (prevents cargo build rescan storms).
@@ -309,15 +312,93 @@ fn event_filter_suppresses_collapsed_gitignored_dir_and_allows_root_or_expanded_
         &filter
     ));
 
-    // Once the user expands target/, external changes inside it auto-refresh again.
+    // Expanding target/ allows direct events inside target/ (like target/debug),
+    // while keeping descendants of STILL-COLLAPSED target/debug/ suppressed!
     filter
-        .expanded_ignored_dir_keys
+        .expanded_dir_keys
         .insert(path_identity_key(&root.join("target")));
+    assert!(should_refresh_for_event_with_filter(
+        &root,
+        &event(
+            EventKind::Create(CreateKind::Folder),
+            vec![root.join("target/debug")]
+        ),
+        true,
+        &filter
+    ));
+    assert!(!should_refresh_for_event_with_filter(
+        &root,
+        &event(
+            EventKind::Create(CreateKind::File),
+            vec![root.join("target/debug/deps/foo.o")]
+        ),
+        true,
+        &filter
+    ));
+
+    // Once both target/ and target/debug/ are expanded, changes inside target/debug/deps/ refresh.
+    filter
+        .expanded_dir_keys
+        .insert(path_identity_key(&root.join("target/debug")));
     assert!(should_refresh_for_event_with_filter(
         &root,
         &event(
             EventKind::Create(CreateKind::File),
             vec![root.join("target/debug/foo.o")]
+        ),
+        true,
+        &filter
+    ));
+}
+
+#[test]
+fn event_filter_suppresses_nested_gitignore_collapsed_dir() {
+    let temp = TempDir::new().expect("temp dir");
+    let root = normalize_workspace_path(temp.path());
+    let subdir = root.join("repo_a");
+    fs::create_dir_all(&subdir).expect("repo_a");
+    fs::write(subdir.join(".gitignore"), "target/\n").expect("nested gitignore");
+
+    let mut root_gi = super::super::gitignore::GitIgnoreStack::new_canonical(root.clone());
+    root_gi.push_dir(&root);
+    let mut sub_gi = root_gi.clone();
+    sub_gi.push_dir(&subdir);
+
+    let mut gitignores = WorkspaceGitIgnoreMap::new();
+    gitignores.insert(path_identity_key(&root), Arc::new(root_gi));
+    gitignores.insert(path_identity_key(&subdir), Arc::new(sub_gi));
+    let filter = WatcherFilterState {
+        gitignores,
+        collapsed_ignored_dir_keys: HashSet::new(),
+        expanded_dir_keys: HashSet::new(),
+    };
+
+    // Descendants of nested collapsed repo_a/target/ are suppressed.
+    assert!(!should_refresh_for_event_with_filter(
+        &root,
+        &event(
+            EventKind::Create(CreateKind::File),
+            vec![subdir.join("target/debug/foo.o")]
+        ),
+        true,
+        &filter
+    ));
+    // Direct event on repo_a/target itself still refreshes.
+    assert!(should_refresh_for_event_with_filter(
+        &root,
+        &event(
+            EventKind::Create(CreateKind::Folder),
+            vec![subdir.join("target")]
+        ),
+        true,
+        &filter
+    ));
+    // Non-ignored sibling inside repo_a still refreshes.
+    assert!(should_refresh_for_event_with_filter(
+        &root,
+        &event(
+            EventKind::Create(CreateKind::File),
+            vec![subdir.join("src/main.rs")]
         ),
         true,
         &filter

@@ -17,7 +17,7 @@ pub use super::paths::{
     strip_workspace_prefix, workspace_path_has_dot_hidden_component,
     workspace_path_is_git_metadata_dir, workspace_path_is_hidden,
 };
-pub(crate) use scan::scan_workspace_with_gitignore;
+pub(crate) use scan::{WorkspaceGitIgnoreMap, scan_workspace_with_gitignore};
 pub use scan::{
     WorkspaceScanOptions, WorkspaceScanResult, scan_single_directory_children, scan_workspace,
     scan_workspace_root_preview,

@@ -301,14 +301,14 @@ impl WorkspaceSidebarView {
                 cx,
             );
         }
-        // Directories: safely copied into the workspace root when one exists; routed to the "Open Folder" host flow when rootless.
+        // Directories: safely copied into the workspace root when one exists; mounted directly as the workspace root when rootless.
         if !directories.is_empty() {
             if let Some(root) = self.root.clone() {
                 self.handle_external_drop_into_target(directories, root, cx);
-            } else {
-                // No workspace root: route dropped folders through the open-folder action
-                // instead of silently discarding them.
-                self.trigger_open_folder(window, cx);
+            } else if let Some(first_dir) = directories.into_iter().next() {
+                self.set_root(first_dir, cx);
+                self.set_open(true, cx);
+                self.set_active_tab(super::view::WorkspaceSidebarTab::Files, cx);
             }
         }
     }

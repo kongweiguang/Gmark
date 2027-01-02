@@ -86,7 +86,7 @@ pub(crate) fn open_editor_window(
     let wire_composition = composition.clone();
     let title = window_title(file_path.as_deref());
     let options = window_options_for(cx, title, None);
-    let policy = default_loading_policy();
+    let policy = DesktopComposition::live_loading_policy(cx);
     let is_placeholder = markdown.is_empty() && file_path.is_none();
     let handle =
         composition.open_workbench_window(cx, options, policy, move |wb, window, cx| {
@@ -137,7 +137,7 @@ pub(super) fn open_file_failure_window(
     let composition = DesktopComposition::ensure(cx);
     let title = window_title(Some(&path));
     let options = window_options_for(cx, title, None);
-    let policy = default_loading_policy();
+    let policy = DesktopComposition::live_loading_policy(cx);
     let handle =
         composition.open_workbench_window(cx, options, policy, move |wb, window, cx| {
             let ext = path.extension().and_then(|e| e.to_str()).map(str::to_owned);
@@ -321,7 +321,7 @@ pub(crate) fn open_prepared_recovered_editor_tabs_window(
     let wire_composition = composition.clone();
     let title = window_title(first_path.as_deref());
     let options = window_options_for(cx, title, None);
-    let policy = default_loading_policy();
+    let policy = DesktopComposition::live_loading_policy(cx);
     let handle = composition
         .open_workbench_window(cx, options, policy, move |wb, window, cx| {
             let weak_wb = cx.entity().downgrade();
@@ -469,7 +469,7 @@ pub(crate) fn open_prepared_paged_recovery_window(
     profile.encoding = recovered_encoding;
     let policy = LoadingPolicy {
         force_safe_source: true,
-        ..default_loading_policy()
+        ..DesktopComposition::live_loading_policy(cx)
     };
     let plan = gmark_document::OpenPolicyResolver.resolve(policy, &profile);
     let runtime_identity = FileIdentity::from(&probe.identity);
@@ -724,10 +724,10 @@ fn open_file_in_new_window_with_policy(
     let router = composition.open_router();
     let path = path.to_path_buf();
     let cancellation = OpenCancellation::default();
+    let loading = policy.unwrap_or_else(|| DesktopComposition::live_loading_policy(cx));
     cx.spawn(async move |cx| {
         let worker_path = path.clone();
         let worker_cancellation = cancellation.clone();
-        let loading = policy.unwrap_or_else(default_loading_policy);
         let operation = cx.background_spawn(async move {
             prepare_file_open(router, worker_path, loading, worker_cancellation)
         });

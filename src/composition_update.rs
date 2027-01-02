@@ -19,7 +19,7 @@ use gmark_workbench::workspace::{WorkspaceSidebarTab, WorkspaceSidebarView};
 use gmark_workbench::{
     DocumentOpenRequest, ExternalFolderDropHandler, GlobalLoadingPolicy, PaneItemId, Workbench,
 };
-use gpui::{App, AppContext as _, ClipboardItem, Entity, WeakEntity, Window};
+use gpui::{App, AppContext as _, ClipboardItem, Entity, Focusable as _, WeakEntity, Window};
 
 use crate::i18n::I18nManager;
 use crate::updater::{UpdateCoordinator, UpdateState};
@@ -60,15 +60,18 @@ pub(super) fn build_external_folder_drop_handler(
         move |dirs: Vec<PathBuf>, window: &mut Window, cx: &mut App| {
             let wb = workbench.clone();
             let sidebar = workspace_sidebar.clone();
-            window.defer(cx, move |_window, cx| {
+            window.defer(cx, move |window, cx| {
                 let mut iter = dirs.into_iter().filter(|dir| dir.is_dir());
                 if let Some(primary) = iter.next() {
                     if let Some(view) = sidebar.upgrade() {
-                        view.update(cx, |v, cx| {
+                        let focus_handle = view.update(cx, |v, cx| {
                             v.set_root(primary.clone(), cx);
                             v.set_open(true, cx);
                             v.set_active_tab(WorkspaceSidebarTab::Files, cx);
+                            v.focus_handle(cx)
                         });
+                        window.set_window_title(&crate::app_menu::folder_window_title(&primary));
+                        window.focus(&focus_handle, cx);
                         let _ = wb.update(cx, |wb, cx| {
                             wb.clear_compact_drawer_dismissal(cx);
                             cx.notify();

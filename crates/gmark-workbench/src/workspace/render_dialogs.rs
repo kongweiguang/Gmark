@@ -342,6 +342,74 @@ pub(super) fn search_input_prefix_slot() -> Option<TextInputSlot> {
     })))
 }
 
+/// Renders an actionable scan-failure recovery state with the full wrapped error reason plus Retry and Open Folder buttons.
+pub(super) fn render_scan_error_state(
+    error: &str,
+    theme: &Theme,
+    cx: &Context<WorkspaceSidebarView>,
+) -> AnyElement {
+    let wb = &theme.colors.workbench;
+    let t = &theme.typography;
+    let strings = current_i18n(cx);
+    let weak_retry = cx.entity().downgrade();
+    let weak_open = cx.entity().downgrade();
+    div()
+        .id("wb-workspace-scan-error")
+        .debug_selector(|| "wb-workspace-scan-error".to_owned())
+        .w_full()
+        .px(px(12.0))
+        .py(px(20.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(10.0))
+        .child(
+            svg()
+                .path(WARNING_ICON)
+                .size(px(22.0))
+                .text_color(wb.danger),
+        )
+        .child(
+            div()
+                .w_full()
+                .text_size(px((t.dialog_body_size - 1.0).clamp(12.0, 13.5)))
+                .text_color(wb.danger)
+                .text_center()
+                .child(error.to_owned()),
+        )
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .justify_center()
+                .gap(px(8.0))
+                .child(
+                    Button::new("wb-workspace-scan-retry-btn")
+                        .debug_selector("wb-workspace-scan-retry-btn")
+                        .label(strings.shell.update_panel_retry.clone())
+                        .variant(ButtonVariant::Primary)
+                        .on_click(move |_, _, cx| {
+                            let _ = weak_retry.update(cx, |this, cx| {
+                                this.trigger_refresh_tree(cx);
+                            });
+                        }),
+                )
+                .child(
+                    Button::new("wb-workspace-scan-open-folder-btn")
+                        .debug_selector("wb-workspace-scan-open-folder-btn")
+                        .label(strings.menu_open_folder.clone())
+                        .variant(ButtonVariant::Secondary)
+                        .on_click(move |_, window, cx| {
+                            let _ = weak_open.update(cx, |this, cx| {
+                                let _ = this.trigger_open_folder(window, cx);
+                            });
+                        }),
+                ),
+        )
+        .into_any_element()
+}
+
 /// Render the single-line status prompts for the sidebar (such as empty directory, scanning in progress, operation error, etc.). Ensure that the SVG icon explicitly sets `.text_color(...)`.
 pub(super) fn render_status_message(
     id: &'static str,

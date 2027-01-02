@@ -159,3 +159,36 @@ fn scan_single_directory_children_rejects_symlink_or_junction_directory() {
         "unexpected error message: {err}"
     );
 }
+
+#[gpui::test]
+fn scan_failed_state_renders_retry_and_open_folder_buttons(cx: &mut TestAppContext) {
+    init_sidebar_test(cx);
+    let missing_root = TempDir::new()
+        .expect("temp dir")
+        .path()
+        .join("does-not-exist");
+
+    let (_sidebar, visual_cx) = cx.add_window_view(|_window, cx| {
+        let mut view = WorkspaceSidebarView::new(cx);
+        view.set_root(missing_root.clone(), cx);
+        view
+    });
+    visual_cx.run_until_parked();
+    visual_cx.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(600.0)));
+    visual_cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+
+    let err_bounds = visual_cx.debug_bounds("wb-workspace-scan-error");
+    let retry_bounds = visual_cx.debug_bounds("wb-workspace-scan-retry-btn");
+    let open_bounds = visual_cx.debug_bounds("wb-workspace-scan-open-folder-btn");
+    assert!(err_bounds.is_some(), "scan error container must render");
+    assert!(
+        retry_bounds.is_some_and(|b| f32::from(b.size.height) > 0.0),
+        "retry button must render with positive height"
+    );
+    assert!(
+        open_bounds.is_some_and(|b| f32::from(b.size.height) > 0.0),
+        "open folder button must render with positive height"
+    );
+}

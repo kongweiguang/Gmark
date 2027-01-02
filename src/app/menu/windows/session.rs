@@ -3,8 +3,8 @@
 //! Workspace-session v10 restoration into `Entity<Workbench>` via `OpenRouter`.
 
 use super::open::{
-    default_loading_policy, open_editor_window, retire_placeholder_if_suppressed,
-    retire_untouched_placeholder_window, window_options_for, window_title,
+    open_editor_window, retire_placeholder_if_suppressed, retire_untouched_placeholder_window,
+    window_options_for, window_title,
 };
 use super::open_flow::{plugin_disabled_request_for_path, request_from_open_route_ref};
 use super::*;
@@ -136,7 +136,7 @@ fn open_workspace_session_window_with_suppression(
     let composition = DesktopComposition::ensure(cx);
     let router = composition.open_router();
     let recovery_dir = composition.recovery_dir();
-    let loading = default_loading_policy();
+    let loading = DesktopComposition::live_loading_policy(cx);
     let cancellation = SessionCancellation::default();
     cx.spawn(async move |cx| {
         let worker_cancellation = cancellation.clone();

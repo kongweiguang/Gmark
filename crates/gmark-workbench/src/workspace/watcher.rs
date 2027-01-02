@@ -8,10 +8,10 @@
 //!   create, and rescan event — completely freezing the UI thread on real repositories.
 //! - Starts and drops the OS watcher exclusively on background threads so neither Windows `watch()` ack,
 //!   Linux recursive `inotify` registration, nor macOS `FsEventWatcher::drop()` can block the GPUI UI thread.
-//! - A 250ms debounce merges batch writes, renames, and external build output, avoiding high-frequency rescans;
-//! - `.git` / `.worktrees` metadata directories, paths outside the workspace, and entries inside collapsed
-//!   `.gitignore`-matched directories are ignored; hidden entries are ignored when `show_hidden_files` is off;
-//! - OS watch overflow / error results trigger a debounced rescan rather than silently leaving the tree stale.
+//! - Filter snapshots are published as immutable `Arc<WatcherFilterState>` behind a nanosecond mutex swap,
+//!   so the notify callback never blocks the UI thread while evaluating nested `.gitignore` rules.
+//! - OS watch errors are rate-limited with a cooldown and circuit breaker so permanent errors (e.g. `inotify` limits)
+//!   never spin-loop rescans every 62.5ms, and failed watchers are retried on the next `set_root`.
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -19,9 +19,9 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context as TaskContext, Poll, Waker};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, BackgroundExecutor, Context, Task};
 use notify_debouncer_full::notify::{
@@ -31,28 +31,36 @@ use notify_debouncer_full::{
     DebounceEventResult, DebouncedEvent, Debouncer, NoCache, new_debouncer_opt,
 };
 
-use super::gitignore::GitIgnoreStack;
 use super::paths::{
     path_identity_eq, path_identity_is_within, path_identity_key,
     workspace_path_has_dot_hidden_component, workspace_path_is_excluded_metadata_dir,
     workspace_path_is_hidden,
 };
+use super::tree::{WorkspaceGitIgnoreMap, WorkspaceTreeNode};
 use super::view::WorkspaceSidebarView;
 
 /// Debounce window for workspace filesystem watching.
 pub(super) const WORKSPACE_WATCH_DEBOUNCE: Duration = Duration::from_millis(250);
+/// Minimum interval between error-triggered rescans so persistent watcher errors cannot starve the scan loop.
+const WATCH_ERROR_RESCAN_COOLDOWN: Duration = Duration::from_secs(2);
+/// Consecutive watcher error batches allowed before tripping the circuit breaker and marking the watcher failed.
+const MAX_CONSECUTIVE_WATCH_ERRORS: u32 = 8;
 
-/// Shared `.gitignore` and expansion state used to suppress rescan storms inside collapsed build directories.
+/// Immutable `.gitignore` and expansion snapshot used to suppress rescan storms inside collapsed build directories.
 #[derive(Default)]
 pub(super) struct WatcherFilterState {
-    pub(super) root_gitignore: Option<Arc<GitIgnoreStack>>,
-    pub(super) expanded_ignored_dir_keys: HashSet<String>,
+    pub(super) gitignores: WorkspaceGitIgnoreMap,
+    pub(super) collapsed_ignored_dir_keys: HashSet<String>,
+    pub(super) expanded_dir_keys: HashSet<String>,
+}
+
+#[derive(Default)]
+struct WatchErrorLimiter {
+    consecutive_errors: u32,
+    last_notified_at: Option<Instant>,
 }
 
 /// Lightweight zero-dependency wakeup signal that safely bridges `notify` background thread events to the GPUI foreground `Task`.
-///
-/// Avoids the extra dependency of `futures::channel::mpsc`; coalesces bursts of events into a single pending flag,
-/// and immediately wakes any pending Future on `close()` so it exits cleanly.
 struct WatcherSignal {
     state: Mutex<SignalState>,
 }
@@ -141,9 +149,10 @@ impl Future for WatcherNext<'_> {
 pub(super) struct WorkspaceFsWatcher {
     root: PathBuf,
     show_hidden_files: Arc<AtomicBool>,
-    filter_state: Arc<RwLock<WatcherFilterState>>,
+    filter_state: Arc<Mutex<Arc<WatcherFilterState>>>,
     signal: Arc<WatcherSignal>,
     cancelled: Arc<AtomicBool>,
+    failed: Arc<AtomicBool>,
     debouncer: Arc<Mutex<Option<Debouncer<RecommendedWatcher, NoCache>>>>,
     is_test: bool,
     background_executor: BackgroundExecutor,
@@ -177,17 +186,17 @@ impl Drop for WorkspaceFsWatcher {
 
 impl WorkspaceFsWatcher {
     /// Schedules recursive debounced watching of `root` on a background thread and returns immediately without blocking the UI thread.
-    ///
-    /// When system watch resources are exhausted or permissions are limited, watching degrades cleanly to manual refresh without interrupting the open workspace.
     pub(super) fn start(
         root: PathBuf,
         show_hidden_files: bool,
         cx: &mut Context<WorkspaceSidebarView>,
     ) -> Self {
         let show_hidden_flag = Arc::new(AtomicBool::new(show_hidden_files));
-        let filter_state = Arc::new(RwLock::new(WatcherFilterState::default()));
+        let filter_state = Arc::new(Mutex::new(Arc::new(WatcherFilterState::default())));
+        let error_limiter = Arc::new(Mutex::new(WatchErrorLimiter::default()));
         let signal = Arc::new(WatcherSignal::new());
         let cancelled = Arc::new(AtomicBool::new(false));
+        let failed = Arc::new(AtomicBool::new(false));
         let debouncer_slot = Arc::new(Mutex::new(None));
         let is_test = cx.is_test();
         let background_executor = cx.background_executor().clone();
@@ -196,8 +205,12 @@ impl WorkspaceFsWatcher {
         let callback_root = root.clone();
         let callback_hidden = Arc::clone(&show_hidden_flag);
         let callback_filter = Arc::clone(&filter_state);
+        let callback_limiter = Arc::clone(&error_limiter);
+        let callback_failed = Arc::clone(&failed);
         let callback_signal = Arc::clone(&signal);
         let setup_cancelled = Arc::clone(&cancelled);
+        let setup_failed = Arc::clone(&failed);
+        let task_failed = Arc::clone(&failed);
         let setup_slot = Arc::clone(&debouncer_slot);
         let signal_for_task = Arc::clone(&signal);
         let task_root = root.clone();
@@ -212,18 +225,54 @@ impl WorkspaceFsWatcher {
                         WORKSPACE_WATCH_DEBOUNCE,
                         None,
                         move |result: DebounceEventResult| {
+                            if callback_failed.load(Ordering::Acquire) {
+                                return;
+                            }
                             let events = match result {
-                                Ok(events) => events,
+                                Ok(events) => {
+                                    let mut limiter = callback_limiter
+                                        .lock()
+                                        .unwrap_or_else(PoisonError::into_inner);
+                                    limiter.consecutive_errors = 0;
+                                    events
+                                }
                                 Err(_) => {
-                                    // OS watch errors / buffer overflows must trigger a rescan instead of silently leaving the tree stale.
-                                    callback_signal.notify();
+                                    let should_notify = {
+                                        let mut limiter = callback_limiter
+                                            .lock()
+                                            .unwrap_or_else(PoisonError::into_inner);
+                                        limiter.consecutive_errors =
+                                            limiter.consecutive_errors.saturating_add(1);
+                                        if limiter.consecutive_errors > MAX_CONSECUTIVE_WATCH_ERRORS
+                                        {
+                                            callback_failed.store(true, Ordering::Release);
+                                            false
+                                        } else {
+                                            let now = Instant::now();
+                                            let cooled =
+                                                limiter.last_notified_at.is_none_or(|last| {
+                                                    now.duration_since(last)
+                                                        >= WATCH_ERROR_RESCAN_COOLDOWN
+                                                });
+                                            if cooled {
+                                                limiter.last_notified_at = Some(now);
+                                            }
+                                            cooled
+                                        }
+                                    };
+                                    if should_notify {
+                                        callback_signal.notify();
+                                    }
                                     return;
                                 }
                             };
                             let include_hidden = callback_hidden.load(Ordering::Acquire);
-                            let filter = callback_filter
-                                .read()
-                                .unwrap_or_else(PoisonError::into_inner);
+                            // Clone immutable snapshot Arc under the mutex and drop immediately so UI swaps never wait on FS checks.
+                            let filter = Arc::clone(
+                                &callback_filter
+                                    .lock()
+                                    .unwrap_or_else(PoisonError::into_inner),
+                            );
                             if events.iter().any(|event| {
                                 should_refresh_for_event_with_filter(
                                     &callback_root,
@@ -239,7 +288,10 @@ impl WorkspaceFsWatcher {
                         Config::default(),
                     ) {
                         Ok(debouncer) => debouncer,
-                        Err(_) => return false,
+                        Err(_) => {
+                            setup_failed.store(true, Ordering::Release);
+                            return false;
+                        }
                     };
                     if setup_cancelled.load(Ordering::Acquire) {
                         return false;
@@ -248,6 +300,7 @@ impl WorkspaceFsWatcher {
                         .watch(&watch_root, RecursiveMode::Recursive)
                         .is_err()
                     {
+                        setup_failed.store(true, Ordering::Release);
                         return false;
                     }
                     if setup_cancelled.load(Ordering::Acquire) {
@@ -271,6 +324,9 @@ impl WorkspaceFsWatcher {
                 return;
             }
             while signal_for_task.next().await {
+                if task_failed.load(Ordering::Acquire) {
+                    break;
+                }
                 let alive = this.update(cx, |view, cx| {
                     if view
                         .workspace_root()
@@ -292,6 +348,7 @@ impl WorkspaceFsWatcher {
             filter_state,
             signal,
             cancelled,
+            failed,
             debouncer: debouncer_slot,
             is_test,
             background_executor,
@@ -305,9 +362,9 @@ impl WorkspaceFsWatcher {
         self.signal.take_pending()
     }
 
-    /// Returns whether this watcher is already watching the given root directory.
+    /// Returns whether this watcher is actively watching `root` and has not failed or tripped its error circuit breaker.
     pub(super) fn is_watching(&self, root: &Path) -> bool {
-        path_identity_eq(&self.root, root)
+        path_identity_eq(&self.root, root) && !self.failed.load(Ordering::Acquire)
     }
 
     /// Syncs the hidden-file filter switch in place, without rebuilding the underlying OS watcher.
@@ -315,27 +372,41 @@ impl WorkspaceFsWatcher {
         self.show_hidden_files.store(show, Ordering::Release);
     }
 
-    /// Updates the root-level `.gitignore` matcher used to suppress churn inside collapsed ignored build directories.
-    pub(super) fn update_gitignore(&self, gitignore: Option<Arc<GitIgnoreStack>>) {
-        let mut filter = self
+    /// Replaces the root and nested `.gitignore` stack map atomically via an `Arc` swap.
+    pub(super) fn update_gitignores(&self, gitignores: WorkspaceGitIgnoreMap) {
+        let mut guard = self
             .filter_state
-            .write()
+            .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        filter.root_gitignore = gitignore;
+        let next = WatcherFilterState {
+            gitignores,
+            collapsed_ignored_dir_keys: guard.collapsed_ignored_dir_keys.clone(),
+            expanded_dir_keys: guard.expanded_dir_keys.clone(),
+        };
+        *guard = Arc::new(next);
     }
 
-    /// Updates the normalized keys of currently expanded ignored directories so external changes inside them still auto-refresh.
-    pub(super) fn set_expanded_ignored_dirs(&self, keys: HashSet<String>) {
-        let mut filter = self
+    /// Replaces the expanded/collapsed ignored directory key sets atomically via an `Arc` swap.
+    pub(super) fn set_expansion_state(
+        &self,
+        collapsed_ignored_dir_keys: HashSet<String>,
+        expanded_dir_keys: HashSet<String>,
+    ) {
+        let mut guard = self
             .filter_state
-            .write()
+            .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        filter.expanded_ignored_dir_keys = keys;
+        let next = WatcherFilterState {
+            gitignores: guard.gitignores.clone(),
+            collapsed_ignored_dir_keys,
+            expanded_dir_keys,
+        };
+        *guard = Arc::new(next);
     }
 }
 
 impl WorkspaceSidebarView {
-    /// Binds or updates the debounced file watch for the current root without blocking the UI thread.
+    /// Binds or updates the debounced file watch for the current root without blocking the UI thread; retries if a previous watcher failed.
     pub(super) fn ensure_fs_watcher(&mut self, root: &Path, cx: &mut Context<Self>) {
         if let Some(watcher) = self.fs_watcher.as_ref()
             && watcher.is_watching(root)
@@ -352,35 +423,29 @@ impl WorkspaceSidebarView {
         ));
     }
 
-    /// Replaces the watcher's root `.gitignore` stack after a background preview or full scan completes.
-    pub(super) fn update_watcher_gitignore(&self, gitignore: Option<Arc<GitIgnoreStack>>) {
+    /// Replaces the watcher's compiled root + nested `.gitignore` map after a preview or full scan completes.
+    pub(super) fn update_watcher_gitignores(&self, gitignores: WorkspaceGitIgnoreMap) {
         if let Some(watcher) = self.fs_watcher.as_ref() {
-            watcher.update_gitignore(gitignore);
+            watcher.update_gitignores(gitignores);
         }
     }
 
-    /// Syncs the set of currently visible expanded ignored directories to the watcher so build output inside collapsed dirs does not trigger full rescans.
+    /// Syncs collapsed ignored directories and expanded directories to the watcher so nested build output does not trigger rescans.
     pub(super) fn sync_watcher_filter_state(&self) {
         let Some(watcher) = self.fs_watcher.as_ref() else {
             return;
         };
-        let mut keys = HashSet::new();
-        for row in self.cached_visible_rows.iter() {
-            if !(row.ignored && row.expanded) {
-                continue;
-            }
-            if !matches!(row.kind, super::tree::WorkspaceTreeKind::Directory(_)) {
-                continue;
-            }
-            if row.is_compact() {
-                for seg in &row.compact_segments {
-                    keys.insert(path_identity_key(&seg.path));
-                }
-            } else {
-                keys.insert(path_identity_key(row.path()));
-            }
+        let mut collapsed_ignored = HashSet::new();
+        if let Some(tree) = self.file_tree.as_ref() {
+            collect_collapsed_ignored_dirs(tree, &self.expanded, &mut collapsed_ignored);
         }
-        watcher.set_expanded_ignored_dirs(keys);
+        let expanded_dirs: HashSet<String> = self
+            .expanded
+            .iter()
+            .filter_map(|id| id.strip_prefix("file:"))
+            .map(|raw| path_identity_key(Path::new(raw)))
+            .collect();
+        watcher.set_expansion_state(collapsed_ignored, expanded_dirs);
     }
 
     /// Test helper: drives already-arrived debounced FS watch signals to refresh the file tree on the test thread.
@@ -396,18 +461,34 @@ impl WorkspaceSidebarView {
     }
 }
 
+/// Collects normalized identity keys of collapsed ignored directory nodes, pruning recursion once a directory is collapsed.
+fn collect_collapsed_ignored_dirs(
+    node: &WorkspaceTreeNode,
+    expanded: &HashSet<String>,
+    out: &mut HashSet<String>,
+) {
+    if !node.is_directory() {
+        return;
+    }
+    if node.ignored && !expanded.contains(&node.id) {
+        out.insert(path_identity_key(node.path()));
+        return;
+    }
+    for child in &node.children {
+        collect_collapsed_ignored_dirs(child, expanded, out);
+    }
+}
+
 /// Returns true when `path` lies strictly beneath a `.gitignore`-matched directory that is currently collapsed.
 ///
-/// Direct events on a root-level ignored directory itself (e.g. creating or deleting `target/`) have no strict
-/// ancestor inside `root`, so they still trigger a refresh immediately.
+/// Tracks both inherited ignore status and the deepest active nested `.gitignore` stack across strict ancestors from shallowest to deepest:
+/// - If `target/` is expanded but `target/debug/` is collapsed, `target/debug` itself refreshes while `target/debug/deps/foo.o` is suppressed.
+/// - If `subdir/.gitignore` ignores `target/`, `subdir/target/debug/foo.o` is suppressed while `subdir/target` itself still refreshes.
 pub(super) fn is_under_collapsed_ignored_dir(
     root: &Path,
     path: &Path,
     filter: &WatcherFilterState,
 ) -> bool {
-    let Some(gitignore) = filter.root_gitignore.as_ref() else {
-        return false;
-    };
     let mut ancestors = Vec::new();
     let mut current = path.parent();
     while let Some(dir) = current {
@@ -418,11 +499,26 @@ pub(super) fn is_under_collapsed_ignored_dir(
         current = dir.parent();
     }
     ancestors.reverse();
+
+    let root_key = path_identity_key(root);
+    let mut active_gitignore = filter.gitignores.get(&root_key);
+    let mut inherited_ignored = false;
+
     for ancestor in ancestors {
-        if gitignore.is_entry_ignored(ancestor, true) {
-            return !filter
-                .expanded_ignored_dir_keys
-                .contains(&path_identity_key(ancestor));
+        let key = path_identity_key(ancestor);
+        if filter.collapsed_ignored_dir_keys.contains(&key) {
+            return true;
+        }
+        if !inherited_ignored
+            && active_gitignore.is_some_and(|gi| gi.is_entry_ignored(ancestor, true))
+        {
+            inherited_ignored = true;
+        }
+        if inherited_ignored && !filter.expanded_dir_keys.contains(&key) {
+            return true;
+        }
+        if let Some(nested_gi) = filter.gitignores.get(&key) {
+            active_gitignore = Some(nested_gi);
         }
     }
     false

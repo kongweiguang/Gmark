@@ -161,6 +161,15 @@ impl GitIgnoreStack {
         }
     }
 
+    /// Create a rule stack from an already-canonicalized, verbatim-stripped workspace root without repeating `fs::canonicalize`.
+    #[must_use]
+    pub fn new_canonical(root: PathBuf) -> Self {
+        Self {
+            root,
+            frames: Vec::new(),
+        }
+    }
+
     /// Create a rule stack and immediately load `.gitignore` (if exists) from the root directory.
     #[must_use]
     pub fn for_root(root: &Path) -> Self {

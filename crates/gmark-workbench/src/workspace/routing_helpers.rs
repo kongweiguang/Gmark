@@ -13,8 +13,8 @@ use crate::contracts::{DocumentOpenRequest, NoticeLevel};
 use crate::pane_tree::{PaneId, TabId};
 use crate::workbench::Workbench;
 
+use super::paths::path_identity_eq;
 use super::routing::WorkspaceAction;
-use super::tree::paths_match;
 
 /// Structured parameters for falling back to an `OPEN_FAILURE` tab or status-bar notice when opening fails.
 pub(super) struct FailureFallbackArgs {
@@ -122,7 +122,7 @@ pub(super) fn find_existing_tab_normalized(
             if entry
                 .item
                 .file_path(cx)
-                .is_some_and(|open_path| paths_match(&open_path, normalized))
+                .is_some_and(|open_path| path_identity_eq(&open_path, normalized))
             {
                 return Some((primary_pane, entry.tab_id));
             }
@@ -132,7 +132,7 @@ pub(super) fn find_existing_tab_normalized(
         if entry
             .item
             .file_path(cx)
-            .is_some_and(|open_path| paths_match(&open_path, normalized))
+            .is_some_and(|open_path| path_identity_eq(&open_path, normalized))
         {
             return Some((pane_id, entry.tab_id));
         }

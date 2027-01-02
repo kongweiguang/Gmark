@@ -30,7 +30,7 @@ use crate::i18n::current_i18n;
 
 use super::render_dialogs::{
     render_context_menu_layer, render_empty_workspace_state, render_operation_dialog_layer,
-    render_status_message,
+    render_scan_error_state, render_status_message,
 };
 use super::render_search::render_search_body;
 use super::render_search_banners::render_replace_confirm_dialog_layer;
@@ -218,13 +218,7 @@ impl WorkspaceSidebarView {
 
         let shell_text_size = t.dialog_body_size.clamp(12.0, 14.0);
         let tree_content: AnyElement = match &self.scan_state {
-            WorkspaceScanState::Failed { error, .. } => render_status_message(
-                "wb-workspace-scan-error",
-                WARNING_ICON,
-                error,
-                wb.danger,
-                shell_text_size,
-            ),
+            WorkspaceScanState::Failed { error, .. } => render_scan_error_state(error, theme, cx),
             WorkspaceScanState::Scanning { .. } if self.file_tree.is_none() => {
                 render_status_message(
                     "wb-workspace-scanning",

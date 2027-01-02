@@ -194,6 +194,8 @@ pub struct WorkspaceSidebarView {
     pub(super) cached_visible_rows: Arc<Vec<VisibleTreeRow>>,
     pub(super) all_files: Vec<PathBuf>,
     pub(super) scan_state: WorkspaceScanState,
+    /// Monotonic job ID distinguishing two-stage scan jobs from `TreeRevision` snapshot epochs.
+    pub(super) scan_job_id: u64,
     pub(super) scan_generation: u64,
     /// Unified revision carried by every full scan and lazy load.
     pub(super) tree_revision: TreeRevision,
@@ -268,6 +270,7 @@ impl WorkspaceSidebarView {
             cached_visible_rows: Arc::new(Vec::new()),
             all_files: Vec::new(),
             scan_state: WorkspaceScanState::Idle,
+            scan_job_id: 0,
             scan_generation: 0,
             tree_revision: TreeRevision::new(Path::new(""), 0),
             applied_revision: TreeRevision::new(Path::new(""), 0),
@@ -711,10 +714,10 @@ impl WorkspaceSidebarView {
         );
     }
 
-    /// Triggers a file-tree refresh (reusing the existing background scan flow).
+    /// Triggers a file-tree refresh on the already-normalized workspace root without repeating UI-thread `fs::canonicalize`.
     pub fn trigger_refresh_tree(&mut self, cx: &mut Context<Self>) {
         if let Some(root) = self.root.clone() {
-            self.start_scan(root, cx);
+            self.start_scan_normalized(root, cx);
         }
     }
 }

@@ -549,6 +549,8 @@ impl DesktopComposition {
 
         let md_sync_snapshot = Arc::clone(&window_md_snapshot);
         let latest_md_snapshot = Arc::clone(&self.latest_workspace_markdown);
+        let observer_quick_open = quick_open.downgrade();
+        let observer_formats = self.formats.clone();
         let last_index_rev = std::cell::Cell::new(None::<u64>);
         window
             .observe(&workspace_sidebar, cx, move |sidebar, _window, cx| {
@@ -563,6 +565,14 @@ impl DesktopComposition {
                     &[&md_sync_snapshot, &latest_md_snapshot],
                     cx,
                 );
+                if let Some(qo) = observer_quick_open.upgrade()
+                    && qo.read(cx).is_open()
+                {
+                    let weak_sidebar = sidebar.downgrade();
+                    let candidates =
+                        collect_quick_open_candidates(&weak_sidebar, &observer_formats, cx);
+                    qo.update(cx, |view, cx| view.update_candidates(candidates, cx));
+                }
             })
             .detach();
         install_auto_save_observer(workbench, window, cx);
