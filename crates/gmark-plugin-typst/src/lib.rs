@@ -17,6 +17,7 @@
 pub mod document;
 pub mod factory;
 pub mod handle;
+mod handle_status;
 pub mod hooks;
 pub mod i18n;
 pub mod menu;

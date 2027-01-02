@@ -4,10 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-pub use kong_gpui_theme::{
-    DATA_ENTRANCE_OPACITY, OpacityTransition, TargetDataEntrance, UI_TRANSITION_DURATION,
-    motion_allowed,
-};
+use kong_gpui_theme::motion_allowed;
 
 /// Stable motion durations for low-frequency workbench feedback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +50,7 @@ impl MotionTokens {
     /// opacity-only allowance for surfaces that need visual continuity.
     #[must_use]
     pub fn resolved(mut self, reduced_motion: bool) -> Self {
-        if reduced_motion {
+        if !motion_allowed(false, reduced_motion) {
             self.feedback_enter = Duration::ZERO;
             self.feedback_exit = Duration::ZERO;
             self.switch = Duration::ZERO;

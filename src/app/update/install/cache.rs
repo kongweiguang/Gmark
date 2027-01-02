@@ -65,7 +65,7 @@ pub(crate) fn restored_startup_state(updates_root: &Path) -> Option<UpdateState>
     if displayed.as_deref() == Some(fingerprint.as_str()) {
         return None;
     }
-    let result = parse_apply_result(&bytes).ok()?;
+    let result = gmark_updater::parse_apply_result(&bytes).ok()?;
     write_display_fingerprint(&displayed_path, &fingerprint);
     Some(if result.status == "succeeded" {
         UpdateState::Succeeded {

@@ -245,7 +245,11 @@ impl I18nCatalog {
         let report = self.inner.reload_language_directory(dir);
         self.sync_caches();
         LanguageDirectoryLoadReport {
-            loaded: report.loaded().iter().map(LanguagePackSummary::from).collect(),
+            loaded: report
+                .loaded()
+                .iter()
+                .map(LanguagePackSummary::from)
+                .collect(),
             diagnostics: self.diagnostics.clone(),
             content_changed: report.content_changed(),
         }
@@ -259,7 +263,11 @@ impl I18nCatalog {
         let load = self.inner.load_language_directory(directory)?;
         self.sync_caches();
         Ok(LanguageDirectoryLoad {
-            loaded: load.loaded().iter().map(LanguageCatalogEntry::from).collect(),
+            loaded: load
+                .loaded()
+                .iter()
+                .map(LanguageCatalogEntry::from)
+                .collect(),
             rejected: load
                 .rejected()
                 .iter()

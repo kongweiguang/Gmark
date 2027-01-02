@@ -71,7 +71,6 @@ kong-i18n = { path = "../../../gpui-kong/gpui-kong/crates/kong-i18n", default-fe
 kong-updater = { path = "../../../gpui-kong/gpui-kong/crates/kong-updater", default-features = false }
 kong-updater-apply = { path = "../../../gpui-kong/gpui-kong/crates/kong-updater-apply", default-features = false }
 kong-desktop-platform = { path = "../../../gpui-kong/gpui-kong/crates/kong-desktop-platform", default-features = false }
-kong-ext-core = { path = "../../../gpui-kong/gpui-kong/crates/kong-ext-core", default-features = false }
 kong-gpui-theme = { path = "../../../gpui-kong/gpui-kong/crates/kong-gpui-theme", default-features = false }
 kong-gpui-primitives = { path = "../../../gpui-kong/gpui-kong/crates/kong-gpui-primitives", default-features = false }
 kong-gpui-workbench = { path = "../../../gpui-kong/gpui-kong/crates/kong-gpui-workbench", default-features = false }

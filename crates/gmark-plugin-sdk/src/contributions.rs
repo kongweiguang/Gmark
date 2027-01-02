@@ -9,8 +9,6 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-pub use kong_ext_core::{ExtensionRegistry, sanitize_display_label};
-
 use gmark_document::{FormatId, LoadingPolicy};
 use gmark_session::DocumentService;
 use gpui::SharedString;

@@ -17,8 +17,10 @@ use super::sidebar_layout::{
     DOCUMENT_SIDEBAR_DEFAULT_WIDTH, SidebarSide, WORKSPACE_SIDEBAR_DEFAULT_WIDTH,
 };
 
-/// Resize handle hit-area width (px): centered across the 1px border, extending about 4px to each side.
+/// Resize handle hit-area width (px): centered across the 1px border, extending half to each side.
 const RESIZE_HANDLE_HIT_PX: f32 = 8.0;
+/// Half of the hit-area width (px), shared between sidebar and pane split handles.
+const RESIZE_HANDLE_HALF_HIT_PX: f32 = RESIZE_HANDLE_HIT_PX * 0.5;
 /// Accent bar thickness (px): drawn centered inside the hit area; only its color changes and it never participates in layout.
 const RESIZE_ACCENT_BAR_PX: f32 = 2.0;
 
@@ -81,10 +83,10 @@ impl Workbench {
             .bottom_0()
             .occlude()
             .when(side == SidebarSide::Workspace, |el| {
-                el.left(px(width - 4.0))
+                el.left(px(width - RESIZE_HANDLE_HALF_HIT_PX))
             })
             .when(side == SidebarSide::Document, |el| {
-                el.right(px(width - 4.0))
+                el.right(px(width - RESIZE_HANDLE_HALF_HIT_PX))
             })
             .w(px(RESIZE_HANDLE_HIT_PX))
             .flex()
@@ -318,7 +320,7 @@ impl Workbench {
                 .top_0()
                 .bottom_0()
                 .occlude()
-                .left(px(first_span - 3.5))
+                .left(px(first_span - RESIZE_HANDLE_HALF_HIT_PX))
                 .w(px(RESIZE_HANDLE_HIT_PX))
                 .flex()
                 .justify_center()
@@ -342,7 +344,7 @@ impl Workbench {
                 .left_0()
                 .right_0()
                 .occlude()
-                .top(px(first_span - 3.5))
+                .top(px(first_span - RESIZE_HANDLE_HALF_HIT_PX))
                 .h(px(RESIZE_HANDLE_HIT_PX))
                 .flex()
                 .flex_col()

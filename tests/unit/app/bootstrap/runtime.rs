@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gmark_updater::{ApplyPlanV1, ApplyPlanV2, write_apply_plan, write_apply_plan_v2};
+use gmark_updater::{ApplyPlanV2, write_apply_plan_v2};
 
 use self::test_tempfile as tempfile;
 use super::{take_update_acknowledgement, write_update_acknowledgement};
@@ -47,7 +47,7 @@ fn internal_update_ack_is_removed_before_user_cli_parsing() {
 #[test]
 fn normal_helper_relaunch_acknowledgement_remains_compatible() {
     let root = tempfile::tempdir().unwrap();
-    let acknowledgement_path = active_transaction(root.path());
+    let acknowledgement_path = v2_active_transaction(root.path());
 
     write_update_acknowledgement(
         &acknowledgement_path,
@@ -145,7 +145,7 @@ fn external_v2_install_binding_can_be_checked_with_an_explicit_target_fixture() 
     let root = tempfile::tempdir().unwrap();
     let acknowledgement_path = v2_active_transaction(root.path());
     let transaction = acknowledgement_path.parent().unwrap();
-    let plan = gmark_updater::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
+    let plan = gmark_updater::read_apply_plan_v2(&transaction.join("apply-plan.json")).unwrap();
     let install_root = root.path().join("installed-gmark");
     let target = if cfg!(target_os = "windows") {
         install_root.join("gmark.exe")
@@ -153,7 +153,7 @@ fn external_v2_install_binding_can_be_checked_with_an_explicit_target_fixture() 
         install_root.join("gmark.AppImage")
     };
 
-    validate_external_v2_install_binding_against(&plan, &target, &plan.expected_install_root)
+    validate_external_v2_install_binding_against(&plan, &target, plan.expected_install_root())
         .unwrap();
 }
 
@@ -164,7 +164,7 @@ fn external_v2_acknowledgement_writes_only_startup_ack() {
     let updates_root = tempfile::tempdir().unwrap();
     let acknowledgement_path = v2_active_transaction(old_root.path());
     let transaction = acknowledgement_path.parent().unwrap();
-    let plan = gmark_updater::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
+    let plan = gmark_updater::read_apply_plan_v2(&transaction.join("apply-plan.json")).unwrap();
     let result_path = transaction.join(gmark_updater::ApplyPlanV2::RESULT_FILE_NAME);
     let progress_path = transaction.join(gmark_updater::ApplyPlanV2::PROGRESS_FILE_NAME);
     let helper_log_path = transaction.join(gmark_updater::ApplyPlanV2::HELPER_LOG_FILE_NAME);
@@ -178,14 +178,14 @@ fn external_v2_acknowledgement_writes_only_startup_ack() {
         std::fs::write(path, b"preserve this diagnostic").unwrap();
     }
 
-    let target = plan.target_path.clone();
+    let target = plan.target_path().to_path_buf();
     write_update_acknowledgement_for_target(
         &acknowledgement_path,
         updates_root.path(),
         Some(ACK_CAPABILITY),
         TARGET_VERSION,
         &target,
-        &plan.expected_install_root,
+        plan.expected_install_root(),
     )
     .unwrap();
 
@@ -210,9 +210,11 @@ fn external_v2_acknowledgement_rejects_version_and_install_binding_mismatches() 
     let updates_root = tempfile::tempdir().unwrap();
     let acknowledgement_path = v2_active_transaction(old_root.path());
     let transaction = acknowledgement_path.parent().unwrap();
-    let mut plan = gmark_updater::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
-    let target = plan.target_path.clone();
-    plan.target_version = "1.2.0".to_owned();
+    let plan = gmark_updater::read_apply_plan_v2(&transaction.join("apply-plan.json")).unwrap();
+    let target = plan.target_path().to_path_buf();
+    let mut tampered = serde_json::to_value(&plan).unwrap();
+    tampered["target_version"] = serde_json::Value::String("1.2.0".to_owned());
+    let plan: ApplyPlanV2 = serde_json::from_value(tampered).unwrap();
     rewrite_v2_plan(transaction, &plan);
 
     assert!(
@@ -222,7 +224,7 @@ fn external_v2_acknowledgement_rejects_version_and_install_binding_mismatches() 
             Some(ACK_CAPABILITY),
             TARGET_VERSION,
             &target,
-            &plan.expected_install_root,
+            plan.expected_install_root(),
         )
         .is_err()
     );
@@ -259,9 +261,17 @@ fn external_v2_acknowledgement_rejects_forged_escape_and_symlink_paths() {
     let updates_root = tempfile::tempdir().unwrap();
     let acknowledgement_path = v2_active_transaction(old_root.path());
     let transaction = acknowledgement_path.parent().unwrap();
-    let mut plan = gmark_updater::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
-    let target = plan.target_path.clone();
-    plan.result_path = old_root.path().join("escaped-result.json");
+    let plan = gmark_updater::read_apply_plan_v2(&transaction.join("apply-plan.json")).unwrap();
+    let target = plan.target_path().to_path_buf();
+    let mut tampered = serde_json::to_value(&plan).unwrap();
+    tampered["result_path"] = serde_json::Value::String(
+        old_root
+            .path()
+            .join("escaped-result.json")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    let plan: ApplyPlanV2 = serde_json::from_value(tampered).unwrap();
     rewrite_v2_plan(transaction, &plan);
 
     assert!(
@@ -271,7 +281,7 @@ fn external_v2_acknowledgement_rejects_forged_escape_and_symlink_paths() {
             Some(ACK_CAPABILITY),
             TARGET_VERSION,
             &target,
-            &plan.expected_install_root,
+            plan.expected_install_root(),
         )
         .is_err()
     );
@@ -279,10 +289,10 @@ fn external_v2_acknowledgement_rejects_forged_escape_and_symlink_paths() {
 
     let acknowledgement_path = v2_active_transaction(old_root.path());
     let transaction = acknowledgement_path.parent().unwrap();
-    let plan = gmark_updater::read_apply_plan_v2(transaction.join("apply-plan.json")).unwrap();
+    let plan = gmark_updater::read_apply_plan_v2(&transaction.join("apply-plan.json")).unwrap();
     let victim = old_root.path().join("result-victim");
     std::fs::write(&victim, b"preserve victim").unwrap();
-    if let Err(error) = create_file_symlink(&victim, &plan.result_path) {
+    if let Err(error) = create_file_symlink(&victim, plan.result_path()) {
         if error.kind() == std::io::ErrorKind::PermissionDenied
             || error.raw_os_error() == Some(1314)
         {
@@ -297,8 +307,8 @@ fn external_v2_acknowledgement_rejects_forged_escape_and_symlink_paths() {
             updates_root.path(),
             Some(ACK_CAPABILITY),
             TARGET_VERSION,
-            &plan.target_path,
-            &plan.expected_install_root,
+            plan.target_path(),
+            plan.expected_install_root(),
         )
         .is_err()
     );
@@ -333,12 +343,14 @@ fn legacy_helper_without_capability_or_sidecar_acknowledges_active_transaction()
             .join(format!("startup-ack-capability-{ACK_CAPABILITY}"))
             .exists()
     );
-    write_update_acknowledgement(&acknowledgement_path, root.path(), None, TARGET_VERSION).unwrap();
-
-    assert_eq!(
-        std::fs::read(acknowledgement_path).unwrap(),
-        format!("{TARGET_VERSION}\n").as_bytes()
+    let error =
+        write_update_acknowledgement(&acknowledgement_path, root.path(), None, TARGET_VERSION)
+            .expect_err("legacy v1 apply plan must be rejected under v2-only contract");
+    assert!(
+        error.contains("legacy apply plan v1 is no longer supported"),
+        "unexpected error: {error}"
     );
+    assert!(!acknowledgement_path.exists());
 }
 
 #[test]
@@ -522,38 +534,29 @@ fn v2_active_transaction(updates_root: &Path) -> PathBuf {
     } else {
         target.clone()
     };
-    let v1 = ApplyPlanV1 {
-        schema_version: ApplyPlanV1::SCHEMA_VERSION,
-        parent_pid: 0,
-        current_version: "1.0.0".to_owned(),
-        target_version: TARGET_VERSION.to_owned(),
-        artifact_path: legacy_transaction.join("artifact.ready"),
-        artifact_url: artifact_url.to_owned(),
-        artifact_size: 8,
-        artifact_sha256: "00".repeat(32),
-        artifact_format: format.to_owned(),
-        signed_envelope_path: legacy_transaction.join("manifest.envelope.json"),
-        target_path: target.clone(),
-        backup_path: target.with_extension("legacy-backup"),
-        relaunch_path: relaunch,
-        acknowledgement_path: legacy_transaction.join("startup-ack"),
-        cancellation_path: legacy_transaction.join("cancel-install"),
-        result_path: updates_root.join("last-result.json"),
-        helper_log_path: updates_root.join("last-helper.log"),
-    };
     let transaction_id = uuid::Uuid::parse_str("e13b1f02-c736-45df-9c19-52f24e6adace").unwrap();
-    let plan = ApplyPlanV2::from_v1(&v1, transaction_id);
+    let plan = ApplyPlanV2::builder(
+        transaction_id.hyphenated().to_string(),
+        &legacy_transaction,
+        &target,
+    )
+    .parent_pid(0)
+    .versions("1.0.0", TARGET_VERSION)
+    .artifact_metadata(artifact_url, 8, "00".repeat(32), format)
+    .expected_install_root(&install_root)
+    .relaunch_path(relaunch)
+    .build();
     let transaction = plan.transaction_dir().unwrap();
     std::fs::create_dir_all(transaction).unwrap();
-    std::fs::write(&plan.artifact_path, b"artifact").unwrap();
-    std::fs::write(&plan.signed_envelope_path, b"envelope").unwrap();
+    std::fs::write(plan.artifact_path(), b"artifact").unwrap();
+    std::fs::write(plan.signed_envelope_path(), b"envelope").unwrap();
     std::fs::write(
         transaction.join(format!("startup-ack-capability-{ACK_CAPABILITY}")),
         format!("{}:{ACK_CAPABILITY}\n", transaction_id.hyphenated()),
     )
     .unwrap();
-    write_apply_plan_v2(transaction.join(ApplyPlanV2::PLAN_FILE_NAME), &plan).unwrap();
-    plan.acknowledgement_path
+    write_apply_plan_v2(&transaction.join(ApplyPlanV2::PLAN_FILE_NAME), &plan).unwrap();
+    plan.acknowledgement_path().to_path_buf()
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -579,27 +582,28 @@ fn transaction(updates_root: &Path, include_capability: bool) -> PathBuf {
         .unwrap();
     }
     let acknowledgement_path = transaction.join("startup-ack");
-    write_apply_plan(
+    let legacy_plan = serde_json::json!({
+        "schema_version": 1,
+        "parent_pid": 0,
+        "current_version": "1.0.0",
+        "target_version": TARGET_VERSION,
+        "artifact_path": transaction.join("artifact.ready"),
+        "artifact_url": "https://example.invalid/artifact",
+        "artifact_size": 8,
+        "artifact_sha256": "00".repeat(32),
+        "artifact_format": "linux-appimage",
+        "signed_envelope_path": transaction.join("manifest.envelope.json"),
+        "target_path": transaction.join("gmark"),
+        "backup_path": transaction.join("gmark.gmark-update-backup"),
+        "relaunch_path": transaction.join("gmark"),
+        "acknowledgement_path": acknowledgement_path,
+        "cancellation_path": transaction.join("cancel-install"),
+        "result_path": updates_root.join("last-result.json"),
+        "helper_log_path": updates_root.join("last-helper.log"),
+    });
+    std::fs::write(
         transaction.join("apply-plan.json"),
-        &ApplyPlanV1 {
-            schema_version: ApplyPlanV1::SCHEMA_VERSION,
-            parent_pid: 0,
-            current_version: "1.0.0".to_owned(),
-            target_version: TARGET_VERSION.to_owned(),
-            artifact_path: transaction.join("artifact.ready"),
-            artifact_url: "https://example.invalid/artifact".to_owned(),
-            artifact_size: 8,
-            artifact_sha256: "00".repeat(32),
-            artifact_format: "linux-appimage".to_owned(),
-            signed_envelope_path: transaction.join("manifest.envelope.json"),
-            target_path: transaction.join("gmark"),
-            backup_path: transaction.join("gmark.gmark-update-backup"),
-            relaunch_path: transaction.join("gmark"),
-            acknowledgement_path: acknowledgement_path.clone(),
-            cancellation_path: transaction.join("cancel-install"),
-            result_path: updates_root.join("last-result.json"),
-            helper_log_path: updates_root.join("last-helper.log"),
-        },
+        serde_json::to_vec_pretty(&legacy_plan).unwrap(),
     )
     .unwrap();
     acknowledgement_path

@@ -4,9 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use kong_i18n::{
-    DEFAULT_LANGUAGE_ID, I18nError, LanguagePackFormat, Result, TranslationBundle,
-};
+use kong_i18n::{DEFAULT_LANGUAGE_ID, I18nError, LanguagePackFormat, Result, TranslationBundle};
 use serde::{Deserialize, Serialize};
 
 /// Metadata for a selectable UI language exposed to GMark UI layers.
@@ -239,9 +237,9 @@ pub struct ImportedLanguagePack {
 
 pub(crate) fn clone_i18n_error(error: &I18nError) -> I18nError {
     match error {
-        I18nError::UnsupportedFileExtension { path } => I18nError::UnsupportedFileExtension {
-            path: path.clone(),
-        },
+        I18nError::UnsupportedFileExtension { path } => {
+            I18nError::UnsupportedFileExtension { path: path.clone() }
+        }
         I18nError::NotRegularFile { path } => I18nError::NotRegularFile { path: path.clone() },
         I18nError::SymlinkRejected { path } => I18nError::SymlinkRejected { path: path.clone() },
         I18nError::PathTraversal { path } => I18nError::PathTraversal { path: path.clone() },

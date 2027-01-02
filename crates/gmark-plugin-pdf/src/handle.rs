@@ -31,15 +31,15 @@ use gpui::{
     AnyView, App, AppContext as _, Entity, FocusHandle, Focusable as _, SharedString, Window,
 };
 
+use crate::handle_commands::{info_entry, parse_pdf_outline_page};
 use crate::i18n::{PdfStrings, current_strings, format_file_size};
 use crate::viewer::PdfViewerView;
-use crate::viewer::layout::FitMode;
 
 /// Non-reentrant `PaneItemHandle` implementation wrapping a [`PdfViewerView`] entity.
 #[derive(Clone)]
 pub struct PdfPaneItemHandle {
     item_id: PaneItemId,
-    view: Entity<PdfViewerView>,
+    pub(super) view: Entity<PdfViewerView>,
 }
 
 impl PdfPaneItemHandle {
@@ -268,18 +268,21 @@ impl PaneItemHandle for PdfPaneItemHandle {
                 id: "pdf-page".into(),
                 label: strings.page_status_label(current_page, page_count),
                 tooltip: Some(strings.page_status_tooltip()),
+                ..StatusBarSegment::default()
             });
         }
         custom_segments.push(StatusBarSegment {
             id: "pdf-zoom".into(),
             label: format!("{zoom_pct}%").into(),
             tooltip: Some(strings.zoom_tooltip()),
+            ..StatusBarSegment::default()
         });
         if let Some(bytes) = v.file_len() {
             custom_segments.push(StatusBarSegment {
                 id: "pdf-file-size".into(),
                 label: format_file_size(bytes).into(),
                 tooltip: Some(strings.file_size_tooltip()),
+                ..StatusBarSegment::default()
             });
         }
         if v.is_deleted_from_disk() {
@@ -287,6 +290,7 @@ impl PaneItemHandle for PdfPaneItemHandle {
                 id: "pdf-deleted".into(),
                 label: strings.file_deleted_badge(),
                 tooltip: Some(strings.file_deleted_tooltip()),
+                ..StatusBarSegment::default()
             });
         }
 
@@ -503,62 +507,4 @@ impl PaneItemHandle for PdfPaneItemHandle {
             ],
         })
     }
-}
-
-impl PdfPaneItemHandle {
-    fn dispatch_custom_command(
-        &self,
-        name: &str,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> CommandDispatchResult {
-        match name {
-            "pdf.zoom_in" => self.view.update(cx, |v, cx| v.zoom_in(cx)),
-            "pdf.zoom_out" => self.view.update(cx, |v, cx| v.zoom_out(cx)),
-            "pdf.zoom_reset" | "pdf.actual_size" => self.view.update(cx, |v, cx| v.zoom_reset(cx)),
-            "pdf.fit_width" => self
-                .view
-                .update(cx, |v, cx| v.set_fit_mode(FitMode::Width, cx)),
-            "pdf.fit_page" => self
-                .view
-                .update(cx, |v, cx| v.set_fit_mode(FitMode::Page, cx)),
-            "pdf.prev_page" => self.view.update(cx, |v, cx| v.prev_page(cx)),
-            "pdf.next_page" => self.view.update(cx, |v, cx| v.next_page(cx)),
-            "pdf.copy_selection" => {
-                let _ = self.view.update(cx, |v, cx| v.copy_selection(cx));
-            }
-            "pdf.open_system" => self.view.update(cx, |v, cx| v.open_with_system(window, cx)),
-            "pdf.reveal_in_manager" => {
-                self.view
-                    .update(cx, |v, cx| v.reveal_in_file_manager(window, cx));
-            }
-            "pdf.retry" => self.view.update(cx, |v, cx| v.reload_from_disk(cx)),
-            other => {
-                return CommandDispatchResult::Unsupported(format!(
-                    "PDF reader does not support command '{other}'"
-                ));
-            }
-        }
-        CommandDispatchResult::Handled
-    }
-}
-
-fn info_entry(id: &'static str, title: impl Into<SharedString>) -> OutlineEntryContribution {
-    OutlineEntryContribution {
-        id: id.into(),
-        title: title.into(),
-        level: 1,
-        source_line: 0,
-    }
-}
-
-/// Extracts a 0-based page index from `pdf:page:{page}:{idx}` or falls back to `source_line - 1`.
-fn parse_pdf_outline_page(entry_id: &str, source_line: usize) -> u32 {
-    if let Some(rest) = entry_id.strip_prefix("pdf:page:")
-        && let Some((page_str, _)) = rest.split_once(':')
-        && let Ok(page) = page_str.parse::<u32>()
-    {
-        return page;
-    }
-    u32::try_from(source_line.saturating_sub(1)).unwrap_or(0)
 }

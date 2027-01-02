@@ -92,22 +92,11 @@ pub enum CheckOrigin {
 /// Progress and lifecycle events emitted while downloading a verified artifact.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DownloadEvent {
-    Started {
-        downloaded: u64,
-        total: u64,
-    },
-    Progress {
-        downloaded: u64,
-        total: u64,
-    },
-    Paused {
-        downloaded: u64,
-        total: u64,
-    },
+    Started { downloaded: u64, total: u64 },
+    Progress { downloaded: u64, total: u64 },
+    Paused { downloaded: u64, total: u64 },
     Verifying,
-    Finished {
-        path: PathBuf,
-    },
+    Finished { path: PathBuf },
 }
 
 /// GUI and network adapter view of a core-verified v2 release.
@@ -265,8 +254,9 @@ pub fn evaluate_envelope(
     let policy = crate::gmark_release_url_policy();
     let envelope_verified =
         kong_updater::parse_and_verify_envelope(envelope, &key).map_err(map_check_error)?;
-    let raw_manifest: serde_json::Value = serde_json::from_slice(envelope_verified.raw_payload())
-        .map_err(|error| UpdateV2Error::Manifest(format!("invalid manifest JSON: {error}")))?;
+    let raw_manifest: serde_json::Value =
+        serde_json::from_slice(envelope_verified.raw_payload())
+            .map_err(|error| UpdateV2Error::Manifest(format!("invalid manifest JSON: {error}")))?;
     if raw_manifest
         .get("schema_version")
         .and_then(serde_json::Value::as_u64)
@@ -355,7 +345,8 @@ pub fn restore_ready_release(
             let ready = root.join("artifact.ready");
             let envelope = read_cached_envelope(&root.join("manifest.envelope.json")).ok()?;
             let CheckOutcome::Available(release) =
-                evaluate_envelope(current_version, &installation_id, &envelope, encoded_key).ok()?
+                evaluate_envelope(current_version, &installation_id, &envelope, encoded_key)
+                    .ok()?
             else {
                 return None;
             };

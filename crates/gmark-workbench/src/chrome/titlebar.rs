@@ -19,13 +19,13 @@ use std::rc::Rc;
 use gmark_config::ResolvedVisualPreferences;
 use gmark_ui::{
     actions::{ShortcutCommand, format_shortcut_for_display, resolved_active_shortcut_keys},
-    controls::ui_tooltip,
+    controls::{Button, ButtonSize, ButtonVariant, ui_tooltip},
     theme::{MaterialStyle, SurfaceKind, Theme, ThemeManager},
     visual_preferences::VisualPreferencesManager,
 };
 use gpui::{prelude::FluentBuilder, *};
-
-pub use kong_gpui_primitives::{HostPlatform, renders_window_caption_buttons};
+use kong_gpui_primitives::{HostPlatform, WindowCaptionButtons, renders_window_caption_buttons};
+use kong_gpui_theme::ThemeTokens;
 
 use crate::chrome::ChromeSnapshot;
 use crate::i18n::{current_i18n, is_chinese_strings};
@@ -42,10 +42,8 @@ pub const TITLEBAR_ICON_SIZE: f32 = 12.0;
 const MAC_TRAFFIC_LIGHT_RESERVED_WIDTH: f32 = 84.0;
 const TITLEBAR_UPDATE_ICON: &str = "icon/ui/update.svg";
 const TITLEBAR_SETTINGS_ICON: &str = "icon/ui/settings.svg";
-const TITLEBAR_MINIMIZE_ICON: &str = "icon/titlebar/chrome-minimize.svg";
-const TITLEBAR_MAXIMIZE_ICON: &str = "icon/titlebar/chrome-maximize.svg";
 const TITLEBAR_RESTORE_ICON: &str = "icon/titlebar/chrome-restore.svg";
-const TITLEBAR_CLOSE_ICON: &str = "icon/titlebar/chrome-close.svg";
+const TITLEBAR_MAXIMIZE_ICON: &str = "icon/titlebar/chrome-maximize.svg";
 
 /// Button callback type in the title bar.
 pub type TitleBarCallback = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
@@ -195,10 +193,10 @@ pub fn render_titlebar(
     let theme = cx.global::<ThemeManager>().current_arc();
     let visual_prefs = VisualPreferencesManager::resolved_in(cx);
     let style = titlebar_surface_style(&theme, visual_prefs);
+    let platform = HostPlatform::current();
     let target_os = std::env::consts::OS;
     let decorations = window.window_decorations();
     let drag_strategy = titlebar_drag_strategy_for_target_os(target_os, decorations);
-    let control_strategy = titlebar_control_strategy_for_target_os(target_os);
     let double_click_strategy = titlebar_double_click_strategy_for_target_os(target_os);
     let height = theme
         .dimensions
@@ -213,12 +211,12 @@ pub fn render_titlebar(
             .flex_shrink_0()
             .flex()
             .items_center()
-            .when(cfg!(target_os = "macos"), |this| {
+            .when(platform == HostPlatform::MacOs, |this| {
                 this.pl(px(MAC_TRAFFIC_LIGHT_RESERVED_WIDTH))
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(menu)
-    } else if cfg!(target_os = "macos") {
+    } else if platform == HostPlatform::MacOs {
         div()
             .id("wb-titlebar-left")
             .debug_selector(|| "wb-titlebar-left".to_owned())
@@ -237,7 +235,8 @@ pub fn render_titlebar(
 
     let drag_region = build_drag_region(drag_strategy, double_click_strategy);
 
-    let show_controls = config.show_window_controls && cfg!(not(target_os = "macos"));
+    let show_controls =
+        config.show_window_controls && renders_window_caption_buttons(platform, decorations);
     let right_actions = render_right_utility_actions(callbacks, style, show_controls, cx);
 
     let mut root = div()
@@ -257,12 +256,20 @@ pub fn render_titlebar(
         .child(right_actions);
 
     if show_controls {
-        root = root.child(render_window_controls(
-            window,
-            callbacks,
-            control_strategy,
-            style,
-        ));
+        let tokens = ThemeTokens::current(window, cx);
+        let caption_buttons = WindowCaptionButtons::new("wb-titlebar", px(height), tokens)
+            .platform(platform)
+            .button_width(px(TITLEBAR_BUTTON_WIDTH));
+        root = root.child(
+            div()
+                .id("wb-titlebar-controls")
+                .debug_selector(|| "wb-titlebar-controls".to_owned())
+                .h_full()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .child(caption_buttons),
+        );
     }
 
     Some(root.into_any_element())
@@ -342,25 +349,27 @@ fn titlebar_action_button(
     on_click: Option<TitleBarCallback>,
     style: TitleBarSurfaceStyle,
 ) -> AnyElement {
+    let tip = tooltip.clone();
+    let btn = Button::new(id)
+        .debug_selector(id)
+        .icon(icon_path)
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Compact)
+        .when_some(on_click, |this, cb| {
+            this.on_click(move |event, window, cx| {
+                if event.standard_click() {
+                    cb(window, cx);
+                }
+            })
+        });
     div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
+        .id(SharedString::from(format!("{id}-wrap")))
         .relative()
-        .w(px(28.0))
-        .h(px(24.0))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(5.0))
-        .cursor_pointer()
-        .hover(move |s| s.bg(style.hover_bg))
-        .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
-        .child(
-            svg()
-                .path(icon_path)
-                .size(px(14.0))
-                .text_color(style.action_icon),
-        )
+        .tooltip(move |_window, cx| ui_tooltip(tip.clone(), cx))
+        .child(btn)
         .when(show_badge_dot, |this| {
             this.child(
                 div()
@@ -373,13 +382,6 @@ fn titlebar_action_button(
                     .rounded_full()
                     .bg(style.accent),
             )
-        })
-        .when_some(on_click, |this, cb| {
-            this.on_click(move |event, window, cx| {
-                if event.standard_click() {
-                    cb(window, cx);
-                }
-            })
         })
         .into_any_element()
 }
@@ -421,121 +423,4 @@ fn build_drag_region(
             }
         })
         .into_any_element()
-}
-
-fn render_window_controls(
-    window: &Window,
-    callbacks: &TitleBarCallbacks,
-    control_strategy: TitlebarControlStrategy,
-    style: TitleBarSurfaceStyle,
-) -> AnyElement {
-    let controls = window.window_controls();
-    let mut row = div()
-        .id("wb-titlebar-controls")
-        .debug_selector(|| "wb-titlebar-controls".to_owned())
-        .h_full()
-        .flex_shrink_0()
-        .flex()
-        .items_center();
-
-    if controls.minimize {
-        row = row.child(window_control_button(
-            "wb-titlebar-min",
-            TITLEBAR_MINIMIZE_ICON,
-            WindowControlArea::Min,
-            control_strategy,
-            callbacks.on_minimize_window.clone(),
-            |window| window.minimize_window(),
-            style,
-        ));
-    }
-
-    if controls.maximize {
-        let max_icon = titlebar_maximize_icon(window.is_maximized(), window.is_fullscreen());
-        row = row.child(window_control_button(
-            "wb-titlebar-max",
-            max_icon,
-            WindowControlArea::Max,
-            control_strategy,
-            callbacks.on_toggle_maximize_window.clone(),
-            |window| window.zoom_window(),
-            style,
-        ));
-    }
-
-    let on_close = callbacks.on_close_window.clone();
-    let close_group = SharedString::from("wb-titlebar-close-group");
-    let close_btn = div()
-        .id("wb-titlebar-close")
-        .group(close_group.clone())
-        .debug_selector(|| "wb-titlebar-close".to_owned())
-        .w(px(TITLEBAR_BUTTON_WIDTH))
-        .h_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(move |s| s.bg(style.danger_hover))
-        .child(
-            svg()
-                .path(TITLEBAR_CLOSE_ICON)
-                .size(px(TITLEBAR_ICON_SIZE))
-                .text_color(style.icon)
-                .group_hover(close_group, move |s| s.text_color(style.danger_icon)),
-        );
-    let close_btn = match control_strategy {
-        TitlebarControlStrategy::SystemHitTest => {
-            close_btn.window_control_area(WindowControlArea::Close)
-        }
-        TitlebarControlStrategy::AppCallback => close_btn.on_click(move |event, window, cx| {
-            if event.standard_click()
-                && let Some(cb) = on_close.as_ref()
-            {
-                cb(window, cx);
-            }
-        }),
-    };
-
-    row.child(close_btn).into_any_element()
-}
-
-fn window_control_button(
-    id: &'static str,
-    icon: &'static str,
-    area: WindowControlArea,
-    strategy: TitlebarControlStrategy,
-    callback: Option<TitleBarCallback>,
-    fallback: fn(&mut Window),
-    style: TitleBarSurfaceStyle,
-) -> AnyElement {
-    let btn = div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .w(px(TITLEBAR_BUTTON_WIDTH))
-        .h_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(move |s| s.bg(style.hover_bg))
-        .child(
-            svg()
-                .path(icon)
-                .size(px(TITLEBAR_ICON_SIZE))
-                .text_color(style.icon),
-        );
-    match strategy {
-        TitlebarControlStrategy::SystemHitTest => btn.window_control_area(area).into_any_element(),
-        TitlebarControlStrategy::AppCallback => btn
-            .on_click(move |event, window, cx| {
-                if event.standard_click() {
-                    if let Some(cb) = callback.as_ref() {
-                        cb(window, cx);
-                    } else {
-                        fallback(window);
-                    }
-                }
-            })
-            .into_any_element(),
-    }
 }

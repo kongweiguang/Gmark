@@ -86,6 +86,7 @@ impl StandardChromeSlot {
         let custom_wb = workbench.clone();
         let overflow_wb = workbench.clone();
         let conflict_wb = workbench.clone();
+        let notice_wb = workbench.clone();
         let status_bar_callbacks = StatusBarCallbacks {
             on_open_mode_picker: Some(Rc::new(move |window, cx| {
                 let _ = mode_wb.update(cx, |wb, cx| {
@@ -173,6 +174,9 @@ impl StandardChromeSlot {
                         cx,
                     );
                 });
+            })),
+            on_dismiss_notice: Some(Rc::new(move |_window, cx| {
+                let _ = notice_wb.update(cx, |wb, cx| wb.clear_notice(cx));
             })),
             ..StatusBarCallbacks::default()
         };

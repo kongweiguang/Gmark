@@ -5,13 +5,12 @@
 use anyhow::{Context as _, Result};
 
 use crate::{
-    AppDirs,
+    AppDirs, atomic_write,
     default_modes::FormatDefaultModes,
     media_and_theme::{
         AttachmentDisplayMode, ImageDisplayMode, MediaDisplayPreferences,
         normalize_markdown_style_id, normalize_optional_pack_id,
     },
-    atomic_write,
     preferences::{
         AccessibilityOverride, AppPreferences, AutoSavePreference, DEFAULT_LANGUAGE_ID,
         DocumentLoadingPreferences, ExportEnginePreference, ExportPreferences, ImagePasteBehavior,

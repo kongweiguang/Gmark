@@ -257,7 +257,16 @@ fn confirm_recovery_before_quit(join_workers: bool) -> Result<(), String> {
         return Err(error);
     }
     if join_workers {
-        gmark_plugin_source::recovery::shutdown_recovery_workers(RECOVERY_EXIT_BARRIER_TIMEOUT)
+        // Under unit tests, parallel tests share the process-global `LIVE_RECOVERY_STATES` registry;
+        // flushing validates the barrier without tearing down another test's active worker.
+        #[cfg(not(test))]
+        {
+            gmark_plugin_source::recovery::shutdown_recovery_workers(RECOVERY_EXIT_BARRIER_TIMEOUT)
+        }
+        #[cfg(test)]
+        {
+            gmark_plugin_source::recovery::flush_recovery_workers(RECOVERY_EXIT_BARRIER_TIMEOUT)
+        }
     } else {
         gmark_plugin_source::recovery::flush_recovery_workers(RECOVERY_EXIT_BARRIER_TIMEOUT)
     }

@@ -117,7 +117,7 @@ pub fn transparency_backdrop_canvas(
                     window.paint_quad(PaintQuad {
                         bounds: target,
                         corner_radii: Corners::default(),
-                        background: hsla(0.0, 0.0, 0.0, 0.0).into(),
+                        background: gpui::transparent_black().into(),
                         border_widths: Edges::all(px(1.0)),
                         border_color: border,
                         border_style: BorderStyle::Solid,

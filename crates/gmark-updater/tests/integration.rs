@@ -87,7 +87,10 @@ fn progress_and_result_roundtrip_and_reject_unknown_fields() {
     let bytes = serde_json::to_vec(&result).expect("serialize result");
     let parsed = parse_apply_result_v2(&bytes).expect("parse result");
     assert_eq!(parsed.status(), "failed");
-    assert_eq!(parsed.failure_code(), Some(ApplyFailureCode::InstallerFailed));
+    assert_eq!(
+        parsed.failure_code(),
+        Some(ApplyFailureCode::InstallerFailed)
+    );
 }
 
 #[cfg(feature = "transport")]
@@ -248,7 +251,10 @@ fn download_release_resumes_partial_artifact_with_range_and_if_range() {
         let mut buf = [0u8; 2048];
         let n = stream.read(&mut buf).expect("read request");
         let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
-        assert!(req.contains("range: bytes=6-"), "missing Range header: {req}");
+        assert!(
+            req.contains("range: bytes=6-"),
+            "missing Range header: {req}"
+        );
         assert!(
             req.contains("if-range: \"etag-1\""),
             "missing If-Range header: {req}"

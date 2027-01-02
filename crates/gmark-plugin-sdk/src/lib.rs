@@ -17,6 +17,7 @@ pub mod ids;
 pub mod open_policy;
 pub mod registry;
 pub mod split_host;
+pub mod status_bar;
 pub mod types;
 pub mod workspace_commands;
 
@@ -46,8 +47,8 @@ pub use types::{
     DocumentEditBlock, DocumentMenuContribution, DocumentMenuEntry, DocumentOpenRequest,
     ExportPayload, NoticeLevel, OutlineContribution, OutlineEntryContribution, OverlayMenuEntry,
     OverlayRequest, PaneItemEvent, PanePersistencePolicy, PreparedSave, SaveMode,
-    StatusBarContribution, StatusBarSegment, SymbolNavigationAnchor, SymbolNavigationRequest,
-    UntitledTarget,
+    StatusBarContribution, StatusBarSegment, StatusBarSeverity, SymbolNavigationAnchor,
+    SymbolNavigationRequest, UntitledTarget,
 };
 pub use workspace_commands::{
     OUTLINE_JUMP_COMMAND_PREFIX, OutlineJumpTarget, PATH_DELETED_COMMAND_PREFIX,

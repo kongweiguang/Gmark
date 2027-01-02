@@ -40,8 +40,10 @@ impl AppDirs {
             return Ok(Self::from_ui_check_root(root));
         }
 
-        let resolved = kong_core::AppDirs::resolve_with_override(APP_HOME_DIR, None)
-            .map_err(|error| anyhow::anyhow!("failed to resolve the user home directory: {error}"))?;
+        let resolved =
+            kong_core::AppDirs::resolve_with_override(APP_HOME_DIR, None).map_err(|error| {
+                anyhow::anyhow!("failed to resolve the user home directory: {error}")
+            })?;
         let app_root = resolved
             .config_root()
             .parent()
@@ -366,17 +368,22 @@ fn ensure_directory_tree(path: &Path, mode: u32) -> Result<()> {
         }
     }
 
-    kong_core::AppDirs::ensure_dir(path)
-        .map_err(|error| anyhow::anyhow!("failed to prepare directory '{}': {error}", path.display()))?;
+    kong_core::AppDirs::ensure_dir(path).map_err(|error| {
+        anyhow::anyhow!("failed to prepare directory '{}': {error}", path.display())
+    })?;
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
         for dir in created_dirs {
-            let metadata = fs::symlink_metadata(&dir)
-                .with_context(|| format!("failed to inspect created directory '{}'", dir.display()))?;
+            let metadata = fs::symlink_metadata(&dir).with_context(|| {
+                format!("failed to inspect created directory '{}'", dir.display())
+            })?;
             if metadata.file_type().is_symlink() || !metadata.is_dir() {
-                bail!("created directory '{}' is not a real directory", dir.display());
+                bail!(
+                    "created directory '{}' is not a real directory",
+                    dir.display()
+                );
             }
             let mut perms = metadata.permissions();
             perms.set_mode(mode);

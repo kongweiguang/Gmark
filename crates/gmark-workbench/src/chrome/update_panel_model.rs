@@ -2,7 +2,10 @@
 
 //! Update the overlay's pure view state model, action enumeration, and localized display text construction.
 
-use kong_gpui_workbench::{compute_progress_fraction, format_bytes};
+use kong_gpui_workbench::{
+    UpdateCopy, UpdatePanelAction as KongUpdatePanelAction,
+    UpdatePanelState as KongUpdatePanelState, UpdateTextKey, compute_progress_fraction,
+};
 
 use gmark_ui::i18n::I18nStrings;
 use gpui::SharedString;
@@ -212,251 +215,173 @@ impl UpdatePanelState {
     }
 }
 
-pub(super) struct UpdatePresentation {
-    pub(super) title: SharedString,
-    pub(super) detail: String,
-    pub(super) progress: Option<f32>,
-    pub(super) primary: Option<(&'static str, SharedString, UpdatePanelAction)>,
-    pub(super) secondary: Option<(&'static str, SharedString, UpdatePanelAction)>,
+fn compute_fraction(downloaded: u64, total: u64) -> f32 {
+    compute_progress_fraction(downloaded, Some(total))
 }
 
-/// Update the localized heading, details, progress, and primary button texts of the overlay according to the current `I18nStrings`.
-pub(super) fn build_presentation(
-    state: &UpdatePanelState,
-    strings: &I18nStrings,
-) -> UpdatePresentation {
-    let sh = &strings.shell;
+/// Converts GMark's `UpdatePanelState` into `kong_gpui_workbench::UpdatePanelState`.
+pub(super) fn to_kong_state(state: &UpdatePanelState) -> KongUpdatePanelState {
     match state {
-        UpdatePanelState::Hidden => UpdatePresentation {
-            title: "".into(),
-            detail: String::new(),
-            progress: None,
-            primary: None,
-            secondary: None,
-        },
-        UpdatePanelState::Restoring => UpdatePresentation {
-            title: sh.update_panel_title.clone().into(),
-            detail: sh.update_panel_restoring.clone(),
-            progress: None,
-            primary: None,
-            secondary: None,
-        },
-        UpdatePanelState::Checking => UpdatePresentation {
-            title: sh.update_panel_title.clone().into(),
-            detail: sh.update_panel_checking.clone(),
-            progress: None,
-            primary: None,
-            secondary: None,
-        },
+        UpdatePanelState::Hidden => KongUpdatePanelState::Hidden,
+        UpdatePanelState::Restoring => KongUpdatePanelState::Restoring,
+        UpdatePanelState::Checking => KongUpdatePanelState::Checking,
         UpdatePanelState::UpToDate {
             current_version,
             latest_version,
-        } => UpdatePresentation {
-            title: strings.update_up_to_date_title.clone().into(),
-            detail: format!("v{current_version} · v{latest_version}"),
-            progress: None,
-            primary: Some((
-                "wb-update-ok",
-                strings.info_dialog_ok.clone().into(),
-                UpdatePanelAction::Dismiss,
-            )),
-            secondary: None,
+        } => KongUpdatePanelState::UpToDate {
+            current_version: current_version.to_string(),
+            latest_version: latest_version.to_string(),
         },
         UpdatePanelState::Available {
             version,
             notes,
             can_self_install,
             unsigned,
-        } => {
-            let mut detail = format!("v{version}\n{}", notes.trim());
-            if *unsigned {
-                detail.push('\n');
-                detail.push_str(&sh.update_panel_unsigned_note);
-            }
-            let primary = if *can_self_install {
-                (
-                    "wb-update-download",
-                    sh.update_panel_download.clone().into(),
-                    UpdatePanelAction::Download,
-                )
-            } else {
-                (
-                    "wb-update-open-release",
-                    sh.update_panel_open_release_page.clone().into(),
-                    UpdatePanelAction::OpenRelease,
-                )
-            };
-            UpdatePresentation {
-                title: strings.update_available_title.clone().into(),
-                detail,
-                progress: None,
-                primary: Some(primary),
-                secondary: Some((
-                    "wb-update-later",
-                    strings.update_later.clone().into(),
-                    UpdatePanelAction::Dismiss,
-                )),
-            }
-        }
+        } => KongUpdatePanelState::Available {
+            version: version.to_string(),
+            notes: notes.to_string(),
+            release_url: None,
+            can_self_install: *can_self_install,
+            unsigned: *unsigned,
+            size_bytes: None,
+        },
         UpdatePanelState::Downloading {
             version,
             downloaded_bytes,
             total_bytes,
             bytes_per_second,
-        } => {
-            let fraction = compute_fraction(*downloaded_bytes, *total_bytes);
-            UpdatePresentation {
-                title: sh
-                    .update_panel_downloading_template
-                    .replace("{version}", version.as_ref())
-                    .into(),
-                detail: format!(
-                    "{} / {} · {}/s · {:.0}%",
-                    format_bytes(*downloaded_bytes),
-                    format_bytes(*total_bytes),
-                    format_bytes(*bytes_per_second),
-                    fraction * 100.0
-                ),
-                progress: Some(fraction),
-                primary: None,
-                secondary: Some((
-                    "wb-update-pause",
-                    sh.update_panel_pause.clone().into(),
-                    UpdatePanelAction::Pause,
-                )),
-            }
-        }
+        } => KongUpdatePanelState::Downloading {
+            version: version.to_string(),
+            downloaded_bytes: *downloaded_bytes,
+            total_bytes: Some(*total_bytes),
+            bytes_per_second: *bytes_per_second,
+        },
         UpdatePanelState::Paused {
             version,
             downloaded_bytes,
             total_bytes,
-        } => UpdatePresentation {
-            title: sh
-                .update_panel_paused_template
-                .replace("{version}", version.as_ref())
-                .into(),
-            detail: format!(
-                "{} / {}",
-                format_bytes(*downloaded_bytes),
-                format_bytes(*total_bytes)
-            ),
-            progress: Some(compute_fraction(*downloaded_bytes, *total_bytes)),
-            primary: Some((
-                "wb-update-resume",
-                sh.update_panel_resume.clone().into(),
-                UpdatePanelAction::Resume,
-            )),
-            secondary: Some((
-                "wb-update-later",
-                strings.update_later.clone().into(),
-                UpdatePanelAction::Dismiss,
-            )),
+        } => KongUpdatePanelState::Paused {
+            version: version.to_string(),
+            downloaded_bytes: *downloaded_bytes,
+            total_bytes: Some(*total_bytes),
         },
-        UpdatePanelState::Verifying { version } => UpdatePresentation {
-            title: sh
-                .update_panel_verifying_template
-                .replace("{version}", version.as_ref())
-                .into(),
-            detail: sh.update_panel_verifying_detail.clone(),
-            progress: Some(1.0),
-            primary: None,
-            secondary: None,
+        UpdatePanelState::Verifying { version } => KongUpdatePanelState::Verifying {
+            version: version.to_string(),
         },
-        UpdatePanelState::Ready { version, unsigned } => {
-            let mut detail = sh.update_panel_ready_detail.clone();
-            if *unsigned {
-                detail.push('\n');
-                detail.push_str(&sh.update_panel_unsigned_note);
-            }
-            UpdatePresentation {
-                title: sh
-                    .update_panel_ready_template
-                    .replace("{version}", version.as_ref())
-                    .into(),
-                detail,
-                progress: Some(1.0),
-                primary: Some((
-                    "wb-update-install",
-                    sh.update_panel_install_and_restart.clone().into(),
-                    UpdatePanelAction::InstallAndRestart,
-                )),
-                secondary: Some((
-                    "wb-update-later",
-                    strings.update_later.clone().into(),
-                    UpdatePanelAction::Dismiss,
-                )),
-            }
-        }
-        UpdatePanelState::StagingInstall { version } => UpdatePresentation {
-            title: sh
-                .update_panel_staging_template
-                .replace("{version}", version.as_ref())
-                .into(),
-            detail: sh.update_panel_staging_detail.clone(),
-            progress: Some(1.0),
-            primary: None,
-            secondary: None,
+        UpdatePanelState::Ready { version, unsigned } => KongUpdatePanelState::ReadyToInstall {
+            version: version.to_string(),
+            release_url: None,
+            unsigned: *unsigned,
         },
-        UpdatePanelState::Succeeded { version, message } => UpdatePresentation {
-            title: sh
-                .update_panel_succeeded_template
-                .replace("{version}", version.as_ref())
-                .into(),
-            detail: message.to_string(),
-            progress: Some(1.0),
-            primary: Some((
-                "wb-update-ok",
-                strings.info_dialog_ok.clone().into(),
-                UpdatePanelAction::Dismiss,
-            )),
-            secondary: None,
+        UpdatePanelState::StagingInstall { version } => KongUpdatePanelState::Installing {
+            version: version.to_string(),
         },
-        UpdatePanelState::UnconfiguredDevBuild => UpdatePresentation {
-            title: sh.update_panel_dev_build_title.clone().into(),
-            detail: sh.update_panel_unconfigured_key.clone(),
-            progress: None,
-            primary: Some((
-                "wb-update-ok",
-                strings.info_dialog_ok.clone().into(),
-                UpdatePanelAction::Dismiss,
-            )),
-            secondary: None,
+        UpdatePanelState::Succeeded { version, message } => KongUpdatePanelState::Succeeded {
+            version: version.to_string(),
+            message: message.to_string(),
         },
+        UpdatePanelState::UnconfiguredDevBuild => KongUpdatePanelState::UnconfiguredDevBuild,
         UpdatePanelState::Failed {
             message,
             retryable,
             has_manual_download,
-        } => {
-            let primary = if *retryable {
-                Some((
-                    "wb-update-retry",
-                    sh.update_panel_retry.clone().into(),
-                    UpdatePanelAction::Retry,
-                ))
-            } else if *has_manual_download {
-                Some((
-                    "wb-update-manual",
-                    sh.update_panel_open_release_page.clone().into(),
-                    UpdatePanelAction::OpenManualDownload,
-                ))
-            } else {
-                None
-            };
-            UpdatePresentation {
-                title: sh.update_panel_failed_title.clone().into(),
-                detail: message.to_string(),
-                progress: None,
-                primary,
-                secondary: Some((
-                    "wb-update-copy-close",
-                    sh.update_panel_copy_and_close.clone().into(),
-                    UpdatePanelAction::CopyErrorAndDismiss,
-                )),
-            }
-        }
+        } => KongUpdatePanelState::Failed {
+            message: message.to_string(),
+            retryable: *retryable,
+            has_manual_download: *has_manual_download,
+            release_url: None,
+        },
     }
 }
 
-fn compute_fraction(downloaded: u64, total: u64) -> f32 {
-    compute_progress_fraction(downloaded, Some(total))
+/// Converts GMark's `UpdatePanelAction` into `kong_gpui_workbench::UpdatePanelAction`.
+pub(super) const fn to_kong_action(action: UpdatePanelAction) -> KongUpdatePanelAction {
+    match action {
+        UpdatePanelAction::Download => KongUpdatePanelAction::Download,
+        UpdatePanelAction::Pause => KongUpdatePanelAction::Pause,
+        UpdatePanelAction::Resume => KongUpdatePanelAction::Resume,
+        UpdatePanelAction::Retry => KongUpdatePanelAction::Retry,
+        UpdatePanelAction::InstallAndRestart => KongUpdatePanelAction::InstallAndRestart,
+        UpdatePanelAction::OpenRelease => KongUpdatePanelAction::OpenRelease,
+        UpdatePanelAction::OpenManualDownload => KongUpdatePanelAction::OpenManualDownload,
+        UpdatePanelAction::CopyErrorAndDismiss => KongUpdatePanelAction::CopyErrorAndDismiss,
+        UpdatePanelAction::Dismiss => KongUpdatePanelAction::Dismiss,
+    }
+}
+
+/// Maps `kong_gpui_workbench::UpdatePanelAction` back into GMark's `UpdatePanelAction`.
+pub(super) const fn from_kong_action(action: KongUpdatePanelAction) -> Option<UpdatePanelAction> {
+    match action {
+        KongUpdatePanelAction::Download => Some(UpdatePanelAction::Download),
+        KongUpdatePanelAction::Pause => Some(UpdatePanelAction::Pause),
+        KongUpdatePanelAction::Resume => Some(UpdatePanelAction::Resume),
+        KongUpdatePanelAction::Retry => Some(UpdatePanelAction::Retry),
+        KongUpdatePanelAction::InstallAndRestart => Some(UpdatePanelAction::InstallAndRestart),
+        KongUpdatePanelAction::OpenRelease => Some(UpdatePanelAction::OpenRelease),
+        KongUpdatePanelAction::OpenManualDownload => Some(UpdatePanelAction::OpenManualDownload),
+        KongUpdatePanelAction::CopyErrorAndDismiss => Some(UpdatePanelAction::CopyErrorAndDismiss),
+        KongUpdatePanelAction::Dismiss => Some(UpdatePanelAction::Dismiss),
+        KongUpdatePanelAction::CheckNow
+        | KongUpdatePanelAction::Cancel
+        | KongUpdatePanelAction::DiscardDownload => None,
+    }
+}
+
+/// Adapts GMark's localized `I18nStrings` into `kong_gpui_workbench::UpdateCopy`.
+pub(super) fn build_update_copy(strings: &I18nStrings) -> UpdateCopy {
+    let sh = &strings.shell;
+    UpdateCopy::new()
+        .with_override(UpdateTextKey::PanelTitle, &sh.update_panel_title)
+        .with_override(UpdateTextKey::Checking, &sh.update_panel_checking)
+        .with_override(UpdateTextKey::UpToDate, &strings.update_up_to_date_title)
+        .with_override(
+            UpdateTextKey::AvailableTitle,
+            &strings.update_available_title,
+        )
+        .with_override(
+            UpdateTextKey::DownloadingTitle,
+            &sh.update_panel_downloading_template,
+        )
+        .with_override(UpdateTextKey::PausedTitle, &sh.update_panel_paused_template)
+        .with_override(
+            UpdateTextKey::VerifyingTitle,
+            &sh.update_panel_verifying_template,
+        )
+        .with_override(UpdateTextKey::Verifying, &sh.update_panel_verifying_detail)
+        .with_override(UpdateTextKey::ReadyTitle, &sh.update_panel_ready_template)
+        .with_override(UpdateTextKey::ReadyDetail, &sh.update_panel_ready_detail)
+        .with_override(
+            UpdateTextKey::InstallingTitle,
+            &sh.update_panel_staging_template,
+        )
+        .with_override(UpdateTextKey::Applying, &sh.update_panel_staging_detail)
+        .with_override(
+            UpdateTextKey::SucceededTitle,
+            &sh.update_panel_succeeded_template,
+        )
+        .with_override(UpdateTextKey::DevTitle, &sh.update_panel_dev_build_title)
+        .with_override(
+            UpdateTextKey::Unconfigured,
+            &sh.update_panel_unconfigured_key,
+        )
+        .with_override(UpdateTextKey::ErrorTitle, &sh.update_panel_failed_title)
+        .with_override(UpdateTextKey::ActionDownload, &sh.update_panel_download)
+        .with_override(UpdateTextKey::ActionPause, &sh.update_panel_pause)
+        .with_override(UpdateTextKey::ActionResume, &sh.update_panel_resume)
+        .with_override(UpdateTextKey::ActionRetry, &sh.update_panel_retry)
+        .with_override(
+            UpdateTextKey::ActionInstall,
+            &sh.update_panel_install_and_restart,
+        )
+        .with_override(UpdateTextKey::ActionLater, &strings.update_later)
+        .with_override(UpdateTextKey::ActionOk, &strings.info_dialog_ok)
+        .with_override(
+            UpdateTextKey::ActionReleasePage,
+            &sh.update_panel_open_release_page,
+        )
+        .with_override(
+            UpdateTextKey::ActionCopyClose,
+            &sh.update_panel_copy_and_close,
+        )
+        .with_override(UpdateTextKey::UnsignedNote, &sh.update_panel_unsigned_note)
 }

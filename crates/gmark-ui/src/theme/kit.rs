@@ -25,7 +25,7 @@ use crate::{
 ///
 /// Kept idempotent so both production startup and isolated headless GPUI tests can initialize
 /// `gmark-ui` safely without double-registering globals or requiring `gpui_base::Root`.
-pub(crate) fn ensure_gpui_kit_initialized(cx: &mut App) {
+pub fn ensure_gpui_kit_initialized(cx: &mut App) {
     if cx.try_global::<KitTheme>().is_none()
         || cx.try_global::<gpui_kit::base::GlobalState>().is_none()
     {
@@ -162,8 +162,16 @@ fn apply_gmark_theme_to_kit(
     colors.button_secondary_foreground = wb.text_primary;
 
     colors.danger = wb.danger;
-    colors.danger_hover = wb.danger.opacity(0.88);
-    colors.danger_active = wb.danger.opacity(0.80);
+    colors.danger_hover = if wb.danger_hover.a > 0.0 {
+        wb.danger_hover
+    } else {
+        wb.danger.opacity(0.88)
+    };
+    colors.danger_active = if wb.danger_active.a > 0.0 {
+        wb.danger_active
+    } else {
+        wb.danger.opacity(0.80)
+    };
     colors.danger_foreground = wb.text_inverse;
     colors.button_danger = colors.danger;
     colors.button_danger_hover = colors.danger_hover;

@@ -14,6 +14,7 @@ pub mod actions;
 pub mod engine;
 pub mod factory;
 pub mod handle;
+mod handle_commands;
 pub mod i18n;
 pub mod viewer;
 

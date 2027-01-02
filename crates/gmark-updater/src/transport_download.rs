@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use kong_updater::{
     BlockingUpdateTransport, BoundedTransferOutcome, PlatformTarget, ReleaseUrlPolicy,
-    TransportConfig, UpdateError, compare_versions, read_partial_metadata, resume_request,
-    rollout_eligible, verify_artifact_file,
+    ResumableWriter as _, TransportConfig, UpdateError, compare_versions, read_partial_metadata,
+    resume_request, rollout_eligible, verify_artifact_file, write_partial_metadata,
 };
 
 use super::{
@@ -146,9 +146,7 @@ pub fn download_release(
 ) -> Result<PathBuf, DownloadError> {
     let paths = crate::StagingPaths::for_version(updates_root, &release.version)
         .map_err(map_download_error)?;
-    paths
-        .create_transaction_dir()
-        .map_err(map_download_error)?;
+    paths.create_transaction_dir().map_err(map_download_error)?;
     if paths.ready_path().is_file() && verify_file(paths.ready_path(), release)? {
         on_event(DownloadEvent::Finished {
             path: paths.ready_path().to_path_buf(),
@@ -186,7 +184,7 @@ pub fn download_release(
         downloaded: offset,
         total,
     });
-    let outcome = transport
+    let report = transport
         .download_to_writer(
             &release.artifact_url,
             resume.as_ref(),
@@ -196,10 +194,21 @@ pub fn download_release(
             |downloaded| on_event(DownloadEvent::Progress { downloaded, total }),
         )
         .map_err(map_download_error)?;
+    part_file
+        .sync_all()
+        .map_err(|error| DownloadError::Io(error.to_string()))?;
     drop(part_file);
 
-    match outcome {
+    if report.reset_occurred() {
+        let _ = fs::remove_file(paths.partial_metadata_path());
+    }
+
+    match report.outcome() {
         BoundedTransferOutcome::Paused { downloaded } => {
+            let meta = report.metadata();
+            if meta.etag().is_some() || meta.last_modified().is_some() {
+                let _ = write_partial_metadata(paths.partial_metadata_path(), meta);
+            }
             on_event(DownloadEvent::Paused { downloaded, total });
             Err(DownloadError::Truncated {
                 expected: total,
@@ -215,6 +224,7 @@ pub fn download_release(
                         .to_owned(),
                 ));
             }
+            let _ = fs::remove_file(paths.partial_metadata_path());
             commit_verified_download(&paths, release, &mut on_event)
         }
     }
@@ -245,11 +255,15 @@ fn open_partial_file(part_path: &Path, offset: u64) -> Result<fs::File, Download
     let mut file = OpenOptions::new()
         .create(true)
         .write(true)
-        .truncate(offset == 0)
+        .read(true)
+        .truncate(false)
         .open(part_path)
         .map_err(|error| DownloadError::Io(error.to_string()))?;
     if offset > 0 {
         file.seek(SeekFrom::Start(offset))
+            .map_err(|error| DownloadError::Io(error.to_string()))?;
+    } else {
+        file.reset_to_start()
             .map_err(|error| DownloadError::Io(error.to_string()))?;
     }
     Ok(file)

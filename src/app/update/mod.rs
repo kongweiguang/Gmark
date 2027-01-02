@@ -16,8 +16,6 @@ use std::{
 use anyhow::{Context as _, Result, bail};
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
-#[cfg(test)]
-use gmark_updater::{ApplyPlanV1, parse_apply_result};
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Task};
 
 use gmark_updater::transport::{

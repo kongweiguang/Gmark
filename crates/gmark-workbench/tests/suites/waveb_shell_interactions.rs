@@ -347,9 +347,26 @@ fn unconfigured_dev_build_update_panel_is_localized_and_has_no_retry_button(
     let state = panel.read_with(vcx, |v, _| v.state().clone());
     assert!(state.is_visible());
     assert_eq!(state.button_slots(), (false, true));
-    vcx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(vcx.debug_bounds("wb-update-ok").is_some());
-    assert!(vcx.debug_bounds("wb-update-retry").is_none());
+    vcx.update(|window, cx| {
+        gpui_kit::base::test_support::begin_frame(window);
+        window.draw(cx).clear(cx);
+    });
+    vcx.run_until_parked();
+    let _ = vcx.refresh();
+    vcx.run_until_parked();
+    let has_ok = vcx.update(|window, _| {
+        gpui_kit::base::test_support::find(window, &[], &gpui::ElementId::from("kong-upd-ok"))
+            .is_some()
+    });
+    let has_retry = vcx.update(|window, _| {
+        gpui_kit::base::test_support::find(window, &[], &gpui::ElementId::from("kong-upd-retry"))
+            .is_some()
+    });
+    assert!(
+        has_ok,
+        "expected kong-upd-ok button in UnconfiguredDevBuild"
+    );
+    assert!(!has_retry, "must not show kong-upd-retry in dev build");
     let zh = I18nStrings::zh_cn();
     assert!(zh.shell.update_panel_unconfigured_key.contains("开发构建"));
     let en = I18nStrings::en_us();

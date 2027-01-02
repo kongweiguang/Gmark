@@ -74,6 +74,8 @@ define_color_patch! {
         border_subtle => border_subtle,
         border_strong => border_strong,
         danger => danger,
+        danger_hover => danger_hover,
+        danger_active => danger_active,
         warning => warning,
         success => success,
         info => info,

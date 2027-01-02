@@ -165,11 +165,13 @@ pub(crate) fn register_lifecycle_lock(plan: &gmark_updater::ApplyPlanV2) -> Resu
             let mut locks = lifetime_locks()
                 .lock()
                 .map_err(|_| "update lifetime lock registry is poisoned".to_owned())?;
-            if locks.contains_key(plan.transaction_id()) {
+            let tx_id = Uuid::parse_str(plan.transaction_id())
+                .map_err(|error| format!("invalid update transaction id: {error}"))?;
+            if locks.contains_key(&tx_id) {
                 let _ = file.unlock();
                 return Err("update transaction lifetime lock is already registered".to_owned());
             }
-            locks.insert(plan.transaction_id, file);
+            locks.insert(tx_id, file);
             Ok(())
         }
         Err(std::fs::TryLockError::WouldBlock) => {

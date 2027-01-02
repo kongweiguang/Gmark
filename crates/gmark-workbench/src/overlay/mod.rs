@@ -10,6 +10,7 @@
 
 mod conflict_chooser;
 mod definition_picker;
+mod modal_button;
 mod modal_focus;
 mod render;
 mod render_modals;

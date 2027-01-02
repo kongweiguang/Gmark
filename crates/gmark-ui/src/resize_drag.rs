@@ -11,22 +11,30 @@
 use std::collections::HashMap;
 
 use gpui::{App, BorrowAppContext as _, Global, Subscription, Window, WindowId};
+use kong_gpui_workbench::{
+    ResizeDragCoordinator as KongResizeDragCoordinator, ResizeDragToken as KongResizeDragToken,
+};
 
 /// A globally unique and monotonous token for each drag-and-drop transaction.
+///
+/// Directly wraps `kong_gpui_workbench::ResizeDragToken` so the workbench, embedded plugins,
+/// and `kong_gpui_workbench::SplitViewHost` share a single window-level drag coordinator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ResizeDragToken(u64);
+pub struct ResizeDragToken(KongResizeDragToken);
 
-struct ActiveWindowResize {
+struct ActiveEscapeSubscription {
     token: ResizeDragToken,
-    on_cancel: Box<dyn FnOnce(&mut App)>,
     _escape_subscription: Subscription,
 }
 
-/// The window-level zoom drag ownership table exists uniquely within the process as GPUI `Global`.
+/// Thin Escape-keystroke adapter over `kong_gpui_workbench::ResizeDragCoordinator`.
+///
+/// Ownership and mutual exclusion live exclusively in `kong_gpui_workbench::ResizeDragCoordinator`;
+/// this global only tracks the scoped `(WindowId, ResizeDragToken)` Escape interceptor so
+/// canceling via Escape or a competing drag never leaves stale keystroke hooks behind.
 #[derive(Default)]
 pub struct ResizeDragCoordinator {
-    next_token: u64,
-    active: HashMap<WindowId, ActiveWindowResize>,
+    escape_hooks: HashMap<WindowId, ActiveEscapeSubscription>,
 }
 
 impl Global for ResizeDragCoordinator {}
@@ -38,9 +46,7 @@ impl ResizeDragCoordinator {
         }
     }
 
-    /// Obtain a unique drag-and-drop ownership for `window` and install an Escape interceptor that is only effective for `(WindowId, token)`.
-    ///
-    /// If the same window already has an active drag (whether it belongs to the workbench or any plugin split pane), the old ownership will be released first, and then its `on_cancel` will be called.
+    /// Obtain exclusive drag ownership via `kong_gpui_workbench::ResizeDragCoordinator` and install an Escape interceptor scoped to `(WindowId, token)`.
     pub fn begin(
         window: &Window,
         cx: &mut App,
@@ -48,38 +54,31 @@ impl ResizeDragCoordinator {
     ) -> ResizeDragToken {
         Self::ensure_global(cx);
         let window_id = window.window_handle().window_id();
-        let (previous, token) = cx.update_global::<Self, _>(|coord, _| {
-            coord.next_token = coord.next_token.wrapping_add(1).max(1);
-            let token = ResizeDragToken(coord.next_token);
-            let previous = coord.active.remove(&window_id);
-            (previous, token)
-        });
-        if let Some(prev) = previous {
-            drop(prev._escape_subscription);
-            (prev.on_cancel)(cx);
-        }
+        // Drop any prior Escape hook before acquiring so the previous drag's cancel callback runs cleanly.
+        let prev_hook =
+            cx.update_global::<Self, _>(|coord, _| coord.escape_hooks.remove(&window_id));
+        drop(prev_hook);
+
+        let kong_token = KongResizeDragCoordinator::begin(window, cx, on_cancel);
+        let token = ResizeDragToken(kong_token);
 
         let escape_subscription = cx.intercept_keystrokes(move |event, event_window, app| {
-            if event.keystroke.key != "escape" {
+            if event.keystroke.key != "escape"
+                || event_window.window_handle().window_id() != window_id
+            {
                 return;
             }
-            if event_window.window_handle().window_id() != window_id {
-                return;
-            }
-            let cancelled = Self::take_if_matching(window_id, token, app);
-            if let Some(entry) = cancelled {
-                drop(entry._escape_subscription);
-                (entry.on_cancel)(app);
+            if Self::is_active(window_id, token, app) {
+                let _ = Self::cancel_window(window_id, app);
                 app.stop_propagation();
             }
         });
 
         cx.update_global::<Self, _>(|coord, _| {
-            coord.active.insert(
+            coord.escape_hooks.insert(
                 window_id,
-                ActiveWindowResize {
+                ActiveEscapeSubscription {
                     token,
-                    on_cancel: Box::new(on_cancel),
                     _escape_subscription: escape_subscription,
                 },
             );
@@ -87,51 +86,51 @@ impl ResizeDragCoordinator {
         token
     }
 
-    /// End the specified drag operation (submit or actively cancel); release the Escape interceptor only when `token` is still the current owner of the window.
+    /// End the specified drag operation and release its Escape interceptor only when `token` is still active.
     pub fn end(window_id: WindowId, token: ResizeDragToken, cx: &mut App) -> bool {
-        let entry = Self::take_if_matching(window_id, token, cx);
-        entry.is_some()
+        let matched = Self::is_active(window_id, token, cx);
+        if !matched {
+            return false;
+        }
+        KongResizeDragCoordinator::end(window_id, token.0, cx);
+        if let Some(hook) = Self::take_hook_if_matching(window_id, token, cx) {
+            drop(hook);
+        }
+        true
     }
 
-    /// Cancel the current activity scaling drag on `window_id`, and execute its `on_cancel` callback.
-    ///
-    /// Used in scenarios such as window switching (Alt+Tab), modal opening, and switching between tabs on.
+    /// Cancel the active resize drag on `window_id` via `kong_gpui_workbench::ResizeDragCoordinator` and run its `on_cancel` callback.
     pub fn cancel_window(window_id: WindowId, cx: &mut App) -> bool {
-        let entry = cx
+        let hook = cx
             .try_global::<Self>()
             .is_some()
-            .then(|| cx.update_global::<Self, _>(|coord, _| coord.active.remove(&window_id)))
+            .then(|| cx.update_global::<Self, _>(|coord, _| coord.escape_hooks.remove(&window_id)))
             .flatten();
-        if let Some(entry) = entry {
-            drop(entry._escape_subscription);
-            (entry.on_cancel)(cx);
-            true
-        } else {
-            false
-        }
+        drop(hook);
+        KongResizeDragCoordinator::cancel_active(window_id, cx)
     }
 
-    /// Query whether the current owner of the drag operation still holds the ownership for `(window_id, token)`.
+    /// Query whether `(window_id, token)` still owns the active Escape-tracked drag.
     #[must_use]
     pub fn is_active(window_id: WindowId, token: ResizeDragToken, cx: &App) -> bool {
         cx.try_global::<Self>()
-            .and_then(|coord| coord.active.get(&window_id))
+            .and_then(|coord| coord.escape_hooks.get(&window_id))
             .is_some_and(|entry| entry.token == token)
     }
 
-    fn take_if_matching(
+    fn take_hook_if_matching(
         window_id: WindowId,
         token: ResizeDragToken,
         cx: &mut App,
-    ) -> Option<ActiveWindowResize> {
+    ) -> Option<ActiveEscapeSubscription> {
         cx.try_global::<Self>()?;
         cx.update_global::<Self, _>(|coord, _| {
             let matches = coord
-                .active
+                .escape_hooks
                 .get(&window_id)
                 .is_some_and(|entry| entry.token == token);
             if matches {
-                coord.active.remove(&window_id)
+                coord.escape_hooks.remove(&window_id)
             } else {
                 None
             }

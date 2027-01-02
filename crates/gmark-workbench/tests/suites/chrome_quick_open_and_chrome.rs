@@ -179,8 +179,8 @@ fn update_panel_uses_elevated_material_and_keeps_focus_stable_across_refreshes(
                 },
                 cx,
             );
-            let primary = view.primary_focus_handle();
-            let secondary = view.secondary_focus_handle();
+            let primary = view.primary_focus_handle(cx);
+            let secondary = view.secondary_focus_handle(cx);
             window.focus(&secondary, cx);
             (primary, secondary)
         })

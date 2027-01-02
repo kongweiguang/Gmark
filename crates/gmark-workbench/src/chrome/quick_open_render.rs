@@ -68,6 +68,9 @@ impl Render for QuickOpenView {
         let style = quick_open_surface_style(&theme, visual_prefs);
         let d = &theme.dimensions;
         let t = &theme.typography;
+        let dialog_radius = d.dialog_radius.clamp(12.0, 20.0);
+        let input_radius = (dialog_radius - 12.0).max(4.0);
+        let row_radius = (dialog_radius - 10.0).max(4.0);
         let transparent = style.overlay_material.background.opacity(0.0);
         let close_tooltip: SharedString = strings.ui_close.clone().into();
         let rows = self.rows();
@@ -133,7 +136,7 @@ impl Render for QuickOpenView {
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .rounded(px(d.dialog_radius.clamp(12.0, 20.0)))
+                    .rounded(px(dialog_radius))
                     .border(px(d.dialog_border_width))
                     .border_color(style.overlay_material.border)
                     .bg(style.overlay_material.background)
@@ -157,13 +160,17 @@ impl Render for QuickOpenView {
                                 div()
                                     .id("wb-quick-open-close")
                                     .debug_selector(|| "wb-quick-open-close".to_owned())
+                                    .role(Role::Button)
+                                    .aria_label(close_tooltip.clone())
+                                    .tab_index(0)
                                     .size(px(28.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(px(5.0))
+                                    .rounded(px(row_radius))
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(style.hover_bg))
+                                    .active(move |s| s.bg(style.selection_bg))
                                     .tooltip(move |_window, cx| {
                                         ui_tooltip(close_tooltip.clone(), cx)
                                     })
@@ -189,7 +196,7 @@ impl Render for QuickOpenView {
                             .flex()
                             .items_center()
                             .gap(px(8.0))
-                            .rounded(px(6.0))
+                            .rounded(px(input_radius))
                             .border(px(d.dialog_border_width))
                             .border_color(style.input_material.border)
                             .bg(style.input_material.background)
@@ -208,6 +215,7 @@ impl Render for QuickOpenView {
                             .flex_1()
                             .min_h(px(48.0))
                             .overflow_y_scroll()
+                            .track_scroll(&self.scroll_handle)
                             .px(px(8.0))
                             .pb(px(8.0))
                             .when(rows.is_empty(), |this| {
@@ -235,7 +243,7 @@ impl Render for QuickOpenView {
                                     .flex()
                                     .items_center()
                                     .gap(px(8.0))
-                                    .rounded(px(5.0))
+                                    .rounded(px(row_radius))
                                     .bg(if highlighted {
                                         style.selection_bg
                                     } else {

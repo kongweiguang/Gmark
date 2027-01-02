@@ -373,27 +373,21 @@ fn lifecycle_lock_is_held_process_wide_until_explicit_release() {
     let transaction = root.path().join("v1.1.0");
     std::fs::create_dir(&transaction).unwrap();
     let release = release_fixture();
-    let v1 = ApplyPlanV1 {
-        schema_version: ApplyPlanV1::SCHEMA_VERSION,
-        parent_pid: std::process::id(),
-        current_version: release.current_version.clone(),
-        target_version: release.version.clone(),
-        artifact_path: transaction.join("artifact.ready"),
-        artifact_url: release.artifact_url.clone(),
-        artifact_size: release.artifact_size,
-        artifact_sha256: release.artifact_sha256.clone(),
-        artifact_format: release.artifact_format.as_protocol_name().to_owned(),
-        signed_envelope_path: transaction.join("manifest.envelope.json"),
-        target_path: root.path().join("gmark.AppImage"),
-        backup_path: root.path().join("gmark.AppImage.backup"),
-        relaunch_path: root.path().join("gmark.AppImage"),
-        acknowledgement_path: transaction.join("startup-ack"),
-        cancellation_path: transaction.join("cancel-install"),
-        result_path: transaction.join("result.json"),
-        helper_log_path: transaction.join("helper.log"),
-    };
     let transaction_id = uuid::Uuid::new_v4();
-    let plan = gmark_updater::ApplyPlanV2::from_v1(&v1, transaction_id);
+    let plan = gmark_updater::ApplyPlanV2::builder(
+        transaction_id.hyphenated().to_string(),
+        &transaction,
+        root.path().join("gmark.AppImage"),
+    )
+    .parent_pid(std::process::id())
+    .versions(&release.current_version, &release.version)
+    .artifact_metadata(
+        &release.artifact_url,
+        release.artifact_size,
+        &release.artifact_sha256,
+        release.artifact_format.as_protocol_name(),
+    )
+    .build();
     let transaction_dir = plan.transaction_dir().unwrap();
     std::fs::create_dir_all(transaction_dir).unwrap();
     register_lifecycle_lock(&plan).unwrap();
@@ -401,7 +395,7 @@ fn lifecycle_lock_is_held_process_wide_until_explicit_release() {
     let second = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
-        .open(&plan.lifetime_lock_path)
+        .open(plan.lifetime_lock_path())
         .unwrap();
     assert!(matches!(
         second.try_lock(),
@@ -481,7 +475,7 @@ fn relaunched_transaction_restores_only_its_bound_terminal_result() {
         "new version was installed",
     );
     gmark_updater::write_apply_result_v2(
-        transaction.join(gmark_updater::ApplyPlanV2::RESULT_FILE_NAME),
+        &transaction.join(gmark_updater::ApplyPlanV2::RESULT_FILE_NAME),
         &result,
     )
     .unwrap();

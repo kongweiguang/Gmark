@@ -159,6 +159,9 @@ pub(super) struct WorkbenchModalAuxState {
     pub(super) conflict_diff_watch: HashMap<DocumentId, super::conflict_entry::ConflictDiffWatch>,
     /// Conflict generation: The backend preparation/disk writing callbacks only reclaim results that still match the current generation, to prevent serial writes due to window/tag switching.
     pub(super) conflict_modal_generation: u64,
+    pub(super) toast_host: kong_gpui_primitives::ToastHost,
+    pub(super) notice_generation: u64,
+    pub(super) notice_dismiss_task: gpui::Task<()>,
 }
 
 impl Default for WorkbenchModalAuxState {
@@ -186,6 +189,9 @@ impl Default for WorkbenchModalAuxState {
             pending_manual_saves: HashMap::new(),
             conflict_diff_watch: HashMap::new(),
             conflict_modal_generation: 0,
+            toast_host: kong_gpui_primitives::ToastHost::new(),
+            notice_generation: 0,
+            notice_dismiss_task: gpui::Task::ready(()),
         }
     }
 }
@@ -567,12 +573,52 @@ impl super::Workbench {
         )
     }
 
+    /// Clears the active status-bar notice, cancels any pending auto-dismiss timer, and resets toast deduplication.
+    pub fn clear_notice(&mut self, cx: &mut Context<Self>) {
+        self.modal_aux.notice_generation = self.modal_aux.notice_generation.wrapping_add(1);
+        self.modal_aux.notice_dismiss_task = gpui::Task::ready(());
+        self.modal_aux.toast_host.clear_keys();
+        if self.last_notice.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Publishes a notice routed through `kong_gpui_primitives::ToastHost` policy:
+    /// `Info`/`Warning` auto-dismiss after `DEFAULT_TOAST_TIMEOUT`; `Error` stays sticky until dismissed.
     pub(crate) fn push_notice(
         &mut self,
         level: NoticeLevel,
         message: SharedString,
         cx: &mut Context<Self>,
     ) {
+        use kong_gpui_primitives::{DEFAULT_TOAST_TIMEOUT, ToastItem, ToastSeverity};
+
+        let severity = match level {
+            NoticeLevel::Info => ToastSeverity::Info,
+            NoticeLevel::Warning => ToastSeverity::Warning,
+            NoticeLevel::Error => ToastSeverity::Error,
+        };
+        let item =
+            ToastItem::new(severity, message.clone()).dedupe_key(format!("{severity:?}:{message}"));
+        let timeout = item.effective_timeout(DEFAULT_TOAST_TIMEOUT);
+        self.modal_aux.toast_host.clear_keys();
+        let _ = self.modal_aux.toast_host.register_dedupe(&item);
+        self.modal_aux.notice_generation = self.modal_aux.notice_generation.wrapping_add(1);
+        let expected_gen = self.modal_aux.notice_generation;
+        self.modal_aux.notice_dismiss_task = match timeout {
+            Some(duration) => cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(duration).await;
+                let _ = this.update(cx, |wb, cx| {
+                    if wb.modal_aux.notice_generation == expected_gen {
+                        wb.modal_aux.toast_host.clear_keys();
+                        if wb.last_notice.take().is_some() {
+                            cx.notify();
+                        }
+                    }
+                });
+            }),
+            None => gpui::Task::ready(()),
+        };
         self.last_notice = Some((level, message.clone()));
         cx.emit(WorkbenchEvent::Notice { level, message });
         cx.notify();

@@ -385,9 +385,6 @@ name = "arbitrary"
 version = "1.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d036a3c4ab069c7b410a2ce876bd74808d2d0888a82667669f8e783a898bf1"
-dependencies = [
- "derive_arbitrary",
-]
 
 [[package]]
 name = "arboard"
@@ -3002,17 +2999,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "derive_arbitrary"
-version = "1.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e567bd82dcff979e4b03460c307b3cdc9e96fde3d73bed1496d2bc75d9dd62a"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "derive_more"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3481,6 +3467,29 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "env_filter"
+version = "2.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "288efae2d67fb0418d01f837feb55c7a9cdc4c5db38d3dee91324a1c7ec6fd31"
+dependencies = [
+ "log",
+ "regex",
+]
+
+[[package]]
+name = "env_logger"
+version = "0.11.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75847ee931171ade8f5ed56a733d210d192a925283b9f32a7cff9d50cd82fe47"
+dependencies = [
+ "anstream",
+ "anstyle",
+ "env_filter",
+ "jiff 1.0.3",
+ "log",
 ]
 
 [[package]]
@@ -4685,7 +4694,6 @@ dependencies = [
  "gmark-source-tools",
  "gmark-ui",
  "gpui",
- "kong-ext-core",
  "kong-gpui-workbench",
  "serde",
  "serde_json",
@@ -4875,8 +4883,8 @@ dependencies = [
  "gmark-source-tools",
  "gpui",
  "gpui-kit",
- "kong-gpui-primitives",
  "kong-gpui-theme",
+ "kong-gpui-workbench",
  "schemars",
  "serde",
  "serde_json",
@@ -5078,9 +5086,11 @@ dependencies = [
  "data-url",
  "futures",
  "gpui",
+ "gpui-fast",
  "gpui-pre-macros",
  "gpui_sum_tree",
  "html5ever 0.27.0",
+ "image",
  "itertools 0.14.0",
  "jiff 1.0.3",
  "lsp-types",
@@ -5120,6 +5130,7 @@ dependencies = [
  "gpui",
  "gpui-base",
  "gpui-component-macros",
+ "gpui-fast",
  "gpui-kit-assets",
  "gpui-pre-macros",
  "gpui_sum_tree",
@@ -5181,11 +5192,14 @@ dependencies = [
  "backtrace",
  "bitflags 2.13.3",
  "derive_more 2.1.1",
+ "env_logger",
  "etagere 0.3.1",
  "futures",
+ "futures-concurrency",
  "getrandom 0.3.4",
  "gpui-fast-macros",
  "gpui-fast-scheduler",
+ "gpui_bench_metrics",
  "gpui_http_client",
  "gpui_refineable",
  "gpui_shared_string",
@@ -5208,7 +5222,9 @@ dependencies = [
  "parking_lot",
  "pin-project",
  "pollster 1.0.3",
+ "postage",
  "profiling",
+ "proptest",
  "rand 0.9.5",
  "raw-window-handle",
  "resvg 0.49.0",
@@ -5229,6 +5245,7 @@ dependencies = [
  "usvg 0.49.0",
  "uuid",
  "waker-fn",
+ "web-time",
  "windows 0.62.2",
 ]
 
@@ -5282,6 +5299,7 @@ dependencies = [
  "find-msvc-tools",
  "gpui-fast",
  "gpui_util 0.3.0",
+ "image",
  "itertools 0.14.0",
  "log",
  "parking_lot",
@@ -5420,6 +5438,7 @@ dependencies = [
  "gpui-fast-linux",
  "gpui-fast-macos",
  "gpui-fast-web",
+ "gpui-fast-wgpu",
  "gpui-fast-windows",
 ]
 
@@ -5480,6 +5499,7 @@ dependencies = [
  "etagere 0.3.1",
  "gpui-fast",
  "gpui_util 0.3.0",
+ "image",
  "itertools 0.14.0",
  "js-sys",
  "log",
@@ -5537,6 +5557,7 @@ dependencies = [
  "gpui",
  "gpui-base",
  "gpui-component",
+ "gpui-fast",
  "gpui-fast-platform",
  "gpui-kit-assets",
  "gpui-pre-macros",
@@ -5634,6 +5655,7 @@ dependencies = [
  "gpui_platform_macos",
  "gpui_platform_web",
  "gpui_platform_windows",
+ "gpui_renderer_wgpu",
 ]
 
 [[package]]
@@ -5857,6 +5879,7 @@ dependencies = [
  "find-msvc-tools",
  "gpui",
  "gpui_util 0.3.0",
+ "image",
  "itertools 0.14.0",
  "log",
  "parking_lot",
@@ -5873,6 +5896,7 @@ dependencies = [
  "etagere 0.2.15",
  "gpui",
  "gpui_util 0.3.0",
+ "image",
  "itertools 0.14.0",
  "js-sys",
  "log",
@@ -7228,8 +7252,6 @@ version = "0.1.0"
 dependencies = [
  "kong-core",
  "libc",
- "serde",
- "serde_json",
  "thiserror 2.0.19",
  "trash2",
  "windows 0.62.2",
@@ -7326,7 +7348,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.19",
- "zip 2.6.1",
 ]
 
 [[package]]
@@ -15646,21 +15667,6 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "zbus_utils",
-]
-
-[[package]]
-name = "zip"
-version = "2.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1dcb24d0152526ae49b9b96c1dcf71850ca1e0b882e4e28ed898a93c41334744"
-dependencies = [
- "arbitrary",
- "crc32fast",
- "crossbeam-utils",
- "flate2",
- "indexmap",
- "memchr",
- "zopfli",
 ]
 
 [[package]]

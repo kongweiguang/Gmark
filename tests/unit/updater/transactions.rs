@@ -5,25 +5,19 @@ use super::*;
 #[test]
 fn same_version_transactions_keep_fixed_v2_paths_isolated() {
     let root = tempfile::tempdir().unwrap();
-    let first = gmark_updater::ApplyPlanV2::from_v1(
-        &v1_plan_fixture(root.path()),
-        uuid::Uuid::from_u128(11),
-    );
-    let second = gmark_updater::ApplyPlanV2::from_v1(
-        &v1_plan_fixture(root.path()),
-        uuid::Uuid::from_u128(12),
-    );
+    let first = v2_plan_fixture(root.path(), uuid::Uuid::from_u128(11));
+    let second = v2_plan_fixture(root.path(), uuid::Uuid::from_u128(12));
     assert_ne!(first.transaction_dir(), second.transaction_dir());
     assert_eq!(
         first
-            .artifact_path
+            .artifact_path()
             .file_name()
             .and_then(|name| name.to_str()),
         Some(gmark_updater::ApplyPlanV2::ARTIFACT_FILE_NAME)
     );
     assert_eq!(
         first
-            .signed_envelope_path
+            .signed_envelope_path()
             .file_name()
             .and_then(|name| name.to_str()),
         Some(gmark_updater::ApplyPlanV2::SIGNED_ENVELOPE_FILE_NAME)
@@ -88,25 +82,25 @@ fn cleanup_preserves_nonterminal_and_locked_transactions() {
         .join("transactions")
         .join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir(&pending).unwrap();
-    let locked_plan =
-        gmark_updater::ApplyPlanV2::from_v1(&v1_plan_fixture(&root_path), uuid::Uuid::new_v4());
+    let locked_tx_id = uuid::Uuid::new_v4();
+    let locked_plan = v2_plan_fixture(&root_path, locked_tx_id);
     let locked = locked_plan.transaction_dir().unwrap();
     std::fs::create_dir_all(locked).unwrap();
     register_lifecycle_lock(&locked_plan).unwrap();
     let result = gmark_updater::ApplyResultV2::failed(
-        locked_plan.transaction_id,
-        locked_plan.current_version.clone(),
-        locked_plan.target_version.clone(),
+        locked_tx_id,
+        locked_plan.current_version().to_owned(),
+        locked_plan.target_version().to_owned(),
         gmark_updater::ApplyFailureCode::InstallerFailed,
         gmark_updater::RecoveryAction::ReattemptInstall,
         "failed",
     );
-    gmark_updater::write_apply_result_v2(&locked_plan.result_path, &result).unwrap();
+    gmark_updater::write_apply_result_v2(locked_plan.result_path(), &result).unwrap();
 
     cleanup_update_cache(&root_path);
     assert!(pending.is_dir());
     assert!(locked.is_dir());
-    release_lifecycle_lock(locked_plan.transaction_id).unwrap();
+    release_lifecycle_lock(locked_tx_id).unwrap();
 }
 
 #[cfg(windows)]
@@ -205,35 +199,31 @@ pub(super) fn release_fixture() -> UpdateRelease {
     }
 }
 
-fn v1_plan_fixture(root: &std::path::Path) -> ApplyPlanV1 {
-    let transaction = root.join("v1.1.0");
+fn v2_plan_fixture(
+    root: &std::path::Path,
+    transaction_id: uuid::Uuid,
+) -> gmark_updater::ApplyPlanV2 {
+    let version_dir = root.join("v1.1.0");
     let target = root.join(if cfg!(target_os = "windows") {
         "gmark.exe"
     } else {
         "gmark.AppImage"
     });
-    ApplyPlanV1 {
-        schema_version: ApplyPlanV1::SCHEMA_VERSION,
-        parent_pid: 0,
-        current_version: "1.0.0".to_owned(),
-        target_version: "1.1.0".to_owned(),
-        artifact_path: transaction.join("artifact.ready"),
-        artifact_url: release_fixture().artifact_url,
-        artifact_size: 100,
-        artifact_sha256: "00".repeat(32),
-        artifact_format: release_fixture()
-            .artifact_format
-            .as_protocol_name()
-            .to_owned(),
-        signed_envelope_path: transaction.join("manifest.envelope.json"),
-        target_path: target.clone(),
-        backup_path: root.join("gmark-update-backup"),
-        relaunch_path: target,
-        acknowledgement_path: transaction.join("startup-ack"),
-        cancellation_path: transaction.join("cancel-install"),
-        result_path: transaction.join("last-result.json"),
-        helper_log_path: transaction.join("last-helper.log"),
-    }
+    let release = release_fixture();
+    gmark_updater::ApplyPlanV2::builder(
+        transaction_id.hyphenated().to_string(),
+        &version_dir,
+        target,
+    )
+    .parent_pid(0)
+    .versions("1.0.0", "1.1.0")
+    .artifact_metadata(
+        release.artifact_url,
+        100,
+        "00".repeat(32),
+        release.artifact_format.as_protocol_name(),
+    )
+    .build()
 }
 
 /// To undo an exit, it is necessary to pass through the flush barrier first before initiating the

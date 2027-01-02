@@ -19,16 +19,15 @@ use crate::chrome::status_bar_controls::{
     read_only_control_tooltip, read_only_snapshot_label, soft_wrap_control_label,
     soft_wrap_control_tooltip,
 };
+use crate::chrome::status_bar_notice::render_status_notice;
 use crate::chrome::status_bar_overflow::partition_status_bar_overflow;
 use crate::chrome::{ChromeSnapshot, LanguageControl, effective_language_control};
-use crate::contracts::NoticeLevel;
 use crate::i18n::{current_i18n, is_chinese_strings};
 
 const SIDEBAR_ICON: &str = "icon/ui/panel-left.svg";
 const SEARCH_ICON: &str = "icon/ui/search.svg";
 const DOCUMENT_SIDEBAR_ICON: &str = "icon/ui/panel-right.svg";
 const SHARED_DOCUMENT_ICON: &str = "icon/ui/link.svg";
-const NOTICE_ICON: &str = "icon/ui/triangle-alert.svg";
 const OVERFLOW_ICON: &str = "icon/ui/more-horizontal.svg";
 
 /// In the status bar at the bottom of the render window; if the configuration is disabled, `None` will be returned.
@@ -151,36 +150,15 @@ pub fn render_status_bar(
     }
 
     if let Some((level, message)) = summary.notice.clone() {
-        let icon_color = match level {
-            NoticeLevel::Info => style.info,
-            NoticeLevel::Warning => style.warning,
-            NoticeLevel::Error => style.danger,
-        };
-        let tooltip = message.clone();
-        left_items.push(
-            div()
-                .id("wb-status-notice")
-                .debug_selector(|| "wb-status-notice".to_owned())
-                .h(px(d.status_bar_height))
-                .max_w(px(360.0))
-                .px(px(6.0))
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .overflow_hidden()
-                .truncate()
-                .text_size(px(d.status_bar_text_size))
-                .text_color(style.text_secondary)
-                .tooltip(move |_window, cx| ui_tooltip(tooltip.clone(), cx))
-                .child(
-                    svg()
-                        .path(NOTICE_ICON)
-                        .size(px(13.0))
-                        .text_color(icon_color),
-                )
-                .child(message)
-                .into_any_element(),
-        );
+        left_items.push(render_status_notice(
+            level,
+            message,
+            d.status_bar_height,
+            d.status_bar_text_size,
+            SharedString::from(strings.ui_close.clone()),
+            callbacks.on_dismiss_notice.clone(),
+            style,
+        ));
     }
 
     let has_document = has_focused_document(snapshot);
@@ -194,15 +172,10 @@ pub fn render_status_bar(
                 .unwrap_or_else(|| segment.label.clone());
             let selector = format!("wb-status-segment-{}", segment.id);
             let is_typst_diag = segment.id.as_ref() == "typst-diagnostics";
-            let text_color = if is_typst_diag {
-                let label = segment.label.as_ref();
-                if label.contains("error") || label.contains("错误") {
-                    style.danger
-                } else {
-                    style.warning
-                }
-            } else {
-                style.text_secondary
+            let text_color = match segment.severity {
+                gmark_plugin_sdk::StatusBarSeverity::Error => style.danger,
+                gmark_plugin_sdk::StatusBarSeverity::Warning => style.warning,
+                gmark_plugin_sdk::StatusBarSeverity::Normal => style.text_secondary,
             };
             let on_custom = is_typst_diag
                 .then(|| callbacks.on_custom_button.clone())

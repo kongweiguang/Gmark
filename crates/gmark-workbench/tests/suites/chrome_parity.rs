@@ -359,11 +359,11 @@ fn dynamic_format_menus_brand_toggle_minimal_titlebar_and_clean_sidebars(cx: &mu
         .debug_bounds("wb-titlebar-settings")
         .expect("titlebar settings icon button bounds");
     if cfg!(not(target_os = "macos")) {
-        let close_bounds = vcx
-            .debug_bounds("wb-titlebar-close")
-            .expect("close button bounds");
-        assert_eq!(close_bounds.size.width, px(TITLEBAR_BUTTON_WIDTH));
-        assert!(settings_bounds.right() <= close_bounds.left());
+        let controls_bounds = vcx
+            .debug_bounds("wb-titlebar-controls")
+            .expect("caption controls container bounds");
+        assert!(controls_bounds.size.width >= px(TITLEBAR_BUTTON_WIDTH));
+        assert!(settings_bounds.right() <= controls_bounds.left());
     }
 
     // Validate by clicking on the GMark brand keyword to collapse or expand the secondary menu items on the right side.

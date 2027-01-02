@@ -169,6 +169,7 @@ fn document_info_filters_duplicate_and_transient_status_segments(cx: &mut TestAp
             id: id.to_owned().into(),
             label: label.to_owned().into(),
             tooltip: tooltip.map(|text| text.to_owned().into()),
+            ..StatusBarSegment::default()
         };
         let item = StatusOverridePaneItem {
             inner,
@@ -242,11 +243,13 @@ fn document_info_preserves_localized_mode_and_media_metadata(cx: &mut TestAppCon
                         id: "media-dimensions".into(),
                         label: "640×480".into(),
                         tooltip: Some("SVG 预览尺寸".into()),
+                        ..StatusBarSegment::default()
                     },
                     StatusBarSegment {
                         id: "duplicate-encoding".into(),
                         label: "utf-8".into(),
                         tooltip: None,
+                        ..StatusBarSegment::default()
                     },
                 ],
                 ..StatusBarContribution::default()
@@ -307,6 +310,7 @@ fn bug07_status_bar_tracks_focused_pane_independently_without_secondary_bar(
                     id: "recovery".into(),
                     label: "Recovered".into(),
                     tooltip: Some("Restored from local recovery snapshot".into()),
+                    ..StatusBarSegment::default()
                 }],
                 ..StatusBarContribution::default()
             },
@@ -571,6 +575,7 @@ fn non_multi_mode_tabs_omit_misleading_pencil_mode_button_in_status_bar(cx: &mut
                     id: "open-failure-kind".into(),
                     label: "打开失败".into(),
                     tooltip: Some("cannot open directory as a document file".into()),
+                    ..StatusBarSegment::default()
                 }],
                 ..StatusBarContribution::default()
             },

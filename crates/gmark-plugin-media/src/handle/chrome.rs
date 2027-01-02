@@ -26,12 +26,14 @@ pub(super) fn build_status_bar_contribution(
                 id: "media-zoom".into(),
                 label: format!("{}%", (v.actual_scale() * 100.0).round() as i32).into(),
                 tooltip: Some(strings.zoom_tooltip()),
+                ..StatusBarSegment::default()
             }];
             if let Some((w, h)) = v.dimensions() {
                 custom_segments.push(StatusBarSegment {
                     id: "media-dimensions".into(),
                     label: format!("{w}×{h}").into(),
                     tooltip: Some(strings.image_dimensions_tooltip()),
+                    ..StatusBarSegment::default()
                 });
             }
             if let Some(bytes) = v.file_len() {
@@ -39,6 +41,7 @@ pub(super) fn build_status_bar_contribution(
                     id: "media-file-size".into(),
                     label: format_file_size(bytes).into(),
                     tooltip: Some(strings.file_size_tooltip()),
+                    ..StatusBarSegment::default()
                 });
             }
             if v.is_deleted_from_disk() {
@@ -58,12 +61,14 @@ pub(super) fn build_status_bar_contribution(
                 id: "media-zoom".into(),
                 label: format!("{}%", (v.actual_scale() * 100.0).round() as i32).into(),
                 tooltip: Some(strings.zoom_tooltip()),
+                ..StatusBarSegment::default()
             }];
             if let Some((w, h)) = v.dimensions() {
                 custom_segments.push(StatusBarSegment {
                     id: "media-dimensions".into(),
                     label: format!("{w}×{h}").into(),
                     tooltip: Some(strings.svg_dimensions_tooltip()),
+                    ..StatusBarSegment::default()
                 });
             }
             if v.is_deleted_from_disk() {
@@ -84,12 +89,14 @@ pub(super) fn build_status_bar_contribution(
                 id: "media-zoom".into(),
                 label: format!("{}%", (p.actual_scale() * 100.0).round() as i32).into(),
                 tooltip: Some(strings.zoom_tooltip()),
+                ..StatusBarSegment::default()
             }];
             if let Some((w, h)) = p.dimensions() {
                 custom_segments.push(StatusBarSegment {
                     id: "media-dimensions".into(),
                     label: format!("{w}×{h}").into(),
                     tooltip: Some(strings.svg_dimensions_tooltip()),
+                    ..StatusBarSegment::default()
                 });
             }
             if p.is_deleted_from_disk() {
@@ -133,6 +140,7 @@ pub(super) fn build_status_bar_contribution(
                     id: "open-failure-kind".into(),
                     label: strings.open_failure_kind_label(v.kind()),
                     tooltip: Some(v.message().to_owned().into()),
+                    ..StatusBarSegment::default()
                 }],
                 ..StatusBarContribution::default()
             }
@@ -343,5 +351,6 @@ fn deleted_status_segment(strings: &MediaStrings) -> StatusBarSegment {
         id: "media-deleted".into(),
         label: strings.file_deleted_badge(),
         tooltip: Some(strings.file_deleted_tooltip()),
+        ..StatusBarSegment::default()
     }
 }

@@ -63,7 +63,7 @@ pub fn button_style(
 ) -> ButtonStyle {
     let wb = &theme.colors.workbench;
     let solid = wb.material(SurfaceKind::Solid, visual_preferences);
-    let transparent = hsla(0.0, 0.0, 0.0, 0.0);
+    let transparent = gpui::transparent_black();
 
     let (background, hover_background, pressed_background, border, bordered, text) = match variant {
         ButtonVariant::Primary => (
@@ -100,8 +100,16 @@ pub fn button_style(
         ),
         ButtonVariant::Danger => (
             wb.danger,
-            wb.danger.opacity(0.88),
-            wb.danger.opacity(0.80),
+            if wb.danger_hover.a > 0.0 {
+                wb.danger_hover
+            } else {
+                wb.danger.opacity(0.88)
+            },
+            if wb.danger_active.a > 0.0 {
+                wb.danger_active
+            } else {
+                wb.danger.opacity(0.80)
+            },
             if visual_preferences.high_contrast {
                 solid.border
             } else {
@@ -148,6 +156,7 @@ pub struct Button {
     variant: ButtonVariant,
     size: ButtonSize,
     disabled: bool,
+    loading: bool,
     focus_handle: Option<FocusHandle>,
     on_click: Option<Box<ClickHandler>>,
     on_key_down: Option<Box<KeyHandler>>,
@@ -164,6 +173,7 @@ impl Button {
             variant: ButtonVariant::Secondary,
             size: ButtonSize::Medium,
             disabled: false,
+            loading: false,
             focus_handle: None,
             on_click: None,
             on_key_down: None,
@@ -197,6 +207,12 @@ impl Button {
     /// Disables pointer and keyboard activation while rendering muted contrast.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Marks the button as in-flight busy, suppressing duplicate clicks and held-key submits.
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
         self
     }
 
@@ -267,7 +283,7 @@ impl RenderOnce for Button {
             ButtonVariant::Danger => KitButtonVariant::Danger,
         };
 
-        let disabled = self.disabled;
+        let disabled = self.disabled || self.loading;
         let has_label = self.label.is_some();
         let has_key_down = self.on_key_down.is_some();
         let icon_color = style.icon;
@@ -278,6 +294,7 @@ impl RenderOnce for Button {
             .with_variant(kit_variant)
             .focus_ring(false)
             .disabled(disabled)
+            .loading(self.loading)
             .rounded(ButtonRounded::Size(px(radius)))
             .when_some(accessibility_label, |this, label| {
                 this.accessibility_label(label)
@@ -322,7 +339,15 @@ impl RenderOnce for Button {
                         handler(event, window, cx);
                     })
                 })
-                .when_some(self.on_key_down, |this, handler| this.on_key_down(handler))
+                .when_some(self.on_key_down, |this, handler| {
+                    this.on_key_down(move |event, window, cx| {
+                        // Guard held-key repeat to prevent accidental double-submit.
+                        if event.is_held {
+                            return;
+                        }
+                        handler(event, window, cx);
+                    })
+                })
             })
     }
 }

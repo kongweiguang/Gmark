@@ -443,7 +443,7 @@ async fn update_panel_dismisses_on_escape_close_button_and_auto_dismiss(cx: &mut
     // 1. Escape on Workbench dismisses visible UpdatePanel.
     vcx.update(|window, cx| {
         panel.update(cx, |view, cx| {
-            view.set_auto_dismiss_delay(Duration::from_secs(60));
+            view.set_auto_dismiss_delay_in(Duration::from_secs(60), cx);
             view.set_state(UpdatePanelState::UnconfiguredDevBuild, cx);
         });
         assert!(panel.read(cx).state().is_visible());
@@ -464,7 +464,7 @@ async fn update_panel_dismisses_on_escape_close_button_and_auto_dismiss(cx: &mut
             view.set_on_auto_dismiss(Arc::new(move |_cx| {
                 *auto_ref.lock().expect("lock") = true;
             }));
-            view.set_auto_dismiss_delay(Duration::from_millis(20));
+            view.set_auto_dismiss_delay_in(Duration::from_millis(20), cx);
             view.set_state(UpdatePanelState::UnconfiguredDevBuild, cx);
         });
     });

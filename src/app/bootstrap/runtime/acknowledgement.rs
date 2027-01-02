@@ -296,12 +296,16 @@ fn validate_active_acknowledgement_plan(
         if external {
             validate_external_v2_install_binding(&plan, expected_target)?;
         }
-        let transaction_id = Uuid::parse_str(plan.transaction_id())
-            .map_err(|_| "update acknowledgement plan v2 has an invalid transaction id".to_owned())?;
+        let transaction_id = Uuid::parse_str(plan.transaction_id()).map_err(|_| {
+            "update acknowledgement plan v2 has an invalid transaction id".to_owned()
+        })?;
         return Ok(ActiveAcknowledgementPlan::V2 { transaction_id });
     }
 
-    Err("legacy apply plan v1 is no longer supported; update helper requires protocol v2".to_owned())
+    Err(
+        "legacy apply plan v1 is no longer supported; update helper requires protocol v2"
+            .to_owned(),
+    )
 }
 
 // Rationale: when the external update directory is outside the default cache root, the plan must bind to the currently running installation, avoiding acceptance of cross-installation acknowledgements.
@@ -329,8 +333,10 @@ pub(crate) fn validate_external_v2_install_binding_against(
 ) -> Result<(), String> {
     let expected_install_root =
         canonical_real_path(current_install_root, "current installation root")?;
-    let plan_install_root =
-        canonical_real_path(plan.expected_install_root(), "update plan installation root")?;
+    let plan_install_root = canonical_real_path(
+        plan.expected_install_root(),
+        "update plan installation root",
+    )?;
     if plan_install_root != expected_install_root {
         return Err(
             "update acknowledgement plan is not bound to the current installation root".to_owned(),
@@ -551,8 +557,11 @@ fn validate_external_v2_plan(
     let target_bound = plan.target_path() == plan.expected_install_root()
         || plan.target_path().starts_with(plan.expected_install_root());
     let relaunch_bound = plan.relaunch_path() == plan.expected_install_root()
-        || plan.relaunch_path().starts_with(plan.expected_install_root());
-    let backup_parent_matches = plan.backup_path().parent() == plan.expected_install_root().parent();
+        || plan
+            .relaunch_path()
+            .starts_with(plan.expected_install_root());
+    let backup_parent_matches =
+        plan.backup_path().parent() == plan.expected_install_root().parent();
     let backup_owned = plan
         .backup_path()
         .file_name()

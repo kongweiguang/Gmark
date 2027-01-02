@@ -62,7 +62,7 @@ pub fn switch_style(
         workbench.control_pressed
     };
     let track_border = if checked && !visual_preferences.high_contrast {
-        hsla(0.0, 0.0, 0.0, 0.0)
+        gpui::transparent_black()
     } else {
         solid_material.border
     };

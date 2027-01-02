@@ -17,14 +17,13 @@ use gmark_ui::{
     i18n::I18nStrings,
     theme::{MaterialStyle, SurfaceKind, Theme},
 };
-use gpui::{App, Context, Hsla, SharedString, Window};
+use gpui::{App, Hsla, SharedString, Window};
 
 use crate::chrome::command_palette_catalog::typst_export_i18n;
 use crate::chrome::{ChromeSnapshot, ConflictIndicator};
 use crate::contracts::{DocumentCommand, NoticeLevel, OverlayMenuEntry};
-use crate::i18n::{current_i18n, is_chinese_strings, localize_mode_label};
-use crate::overlay::{StatusPickerOverlay, TransientOverlayState};
-use crate::workbench::Workbench;
+use crate::i18n::{is_chinese_strings, localize_mode_label};
+use crate::overlay::StatusPickerOverlay;
 
 pub use crate::chrome::status_bar_render::render_status_bar;
 
@@ -126,6 +125,7 @@ pub struct StatusBarCallbacks {
     pub on_custom_button: Option<StatusBarCustomActionCallback>,
     pub on_open_overflow_picker: Option<StatusBarOverflowCallback>,
     pub on_open_conflict: Option<StatusBarConflictCallback>,
+    pub on_dismiss_notice: Option<StatusBarActionCallback>,
     pub workspace_sidebar_open: bool,
     pub workspace_search_active: bool,
     pub document_sidebar_open: bool,
@@ -309,7 +309,7 @@ pub fn summarize_status_bar_localized(
 }
 
 /// Returns whether the current snapshot is in large-file paged-source fallback mode (derived views and EOL switching disabled).
-fn is_paged_source_snapshot(snapshot: &ChromeSnapshot) -> bool {
+pub(super) fn is_paged_source_snapshot(snapshot: &ChromeSnapshot) -> bool {
     snapshot
         .status_bar
         .mode_label
@@ -321,7 +321,7 @@ fn is_paged_source_snapshot(snapshot: &ChromeSnapshot) -> bool {
 }
 
 /// Determine whether the current focus item is a real document and supports displaying a unified four-mode selector in the lower right corner (excluding tool pages such as Settings/OpenFailure).
-fn supports_canonical_mode_picker(snapshot: &ChromeSnapshot) -> bool {
+pub(super) fn supports_canonical_mode_picker(snapshot: &ChromeSnapshot) -> bool {
     let is_tool_tab = matches!(
         snapshot.format_id.as_ref().map(FormatId::as_str),
         Some("settings" | "open_failure")
@@ -431,112 +431,6 @@ fn disabled_mode_reason(
     }
 }
 
-/// Construct the row-end normalization `StatusPickerOverlay` payload based on the editable capabilities of the focus pane and `I18nStrings`.
-#[must_use]
-pub fn build_line_ending_picker_overlay_localized(
-    snapshot: &ChromeSnapshot,
-    strings: &I18nStrings,
-) -> StatusPickerOverlay {
-    let read_only = snapshot.status_bar.read_only || snapshot.capabilities.read_only_forced;
-    let is_paged = is_paged_source_snapshot(snapshot);
-    let disabled = is_paged || !snapshot.capabilities.editable || read_only;
-    let options = vec![
-        OverlayMenuEntry {
-            id: "line-ending-lf".into(),
-            label: format!("{} (Unix)", strings.menu_line_ending_lf).into(),
-            shortcut: None,
-            disabled,
-            danger: false,
-            command: Some(DocumentCommand::NormalizeLineEndings("lf".to_owned())),
-        },
-        OverlayMenuEntry {
-            id: "line-ending-crlf".into(),
-            label: format!("{} (Windows)", strings.menu_line_ending_crlf).into(),
-            shortcut: None,
-            disabled,
-            danger: false,
-            command: Some(DocumentCommand::NormalizeLineEndings("crlf".to_owned())),
-        },
-        OverlayMenuEntry {
-            id: "line-ending-cr".into(),
-            label: format!("{} (Legacy)", strings.menu_line_ending_cr).into(),
-            shortcut: None,
-            disabled,
-            danger: false,
-            command: Some(DocumentCommand::NormalizeLineEndings("cr".to_owned())),
-        },
-    ];
-
-    StatusPickerOverlay {
-        category: "line_ending".into(),
-        title: None,
-        active_option_id: None,
-        options,
-        option_tooltips: Vec::new(),
-        ..StatusPickerOverlay::default()
-    }
-}
-
-/// The view mode selector is opened uniquely by `Workbench` and `OverlayStack`. It automatically adheres to modal mutual exclusion and focus restoration.
-pub fn open_view_mode_picker(workbench: &mut Workbench, cx: &mut Context<Workbench>) -> bool {
-    let snapshot = workbench.chrome_snapshot(cx);
-    if !supports_canonical_mode_picker(&snapshot) {
-        return false;
-    }
-    let strings = current_i18n(cx);
-    let picker = build_view_mode_picker_overlay_localized(&snapshot, &strings);
-    if picker.options.is_empty() {
-        return false;
-    }
-    let active_idx = snapshot
-        .active_mode
-        .and_then(|active| {
-            picker
-                .options
-                .iter()
-                .position(|entry| !entry.disabled && entry.id.as_ref() == active.picker_item_id())
-        })
-        .or_else(|| {
-            picker.options.iter().position(|entry| {
-                !entry.disabled
-                    && crate::overlay::is_status_picker_entry_active(
-                        "view_mode",
-                        entry.id.as_ref(),
-                        snapshot.status_bar.mode_label.as_deref(),
-                        None,
-                        &strings,
-                    )
-            })
-        })
-        .or_else(|| picker.options.iter().position(|entry| !entry.disabled));
-    let opened = workbench.open_transient(TransientOverlayState::StatusPicker(picker), cx);
-    if opened {
-        workbench.set_status_picker_selected(active_idx);
-    }
-    opened
-}
-
-/// The line-end format selector is opened uniquely by `Workbench` and `OverlayStack`. It automatically adheres to modal mutual exclusion and focus restoration rules.
-pub fn open_line_ending_picker(workbench: &mut Workbench, cx: &mut Context<Workbench>) -> bool {
-    let snapshot = workbench.chrome_snapshot(cx);
-    let read_only = snapshot.status_bar.read_only || snapshot.capabilities.read_only_forced;
-    if is_paged_source_snapshot(&snapshot) || !snapshot.capabilities.editable || read_only {
-        return false;
-    }
-    let strings = current_i18n(cx);
-    let picker = build_line_ending_picker_overlay_localized(&snapshot, &strings);
-    let active_idx = picker.options.iter().position(|entry| {
-        crate::overlay::is_status_picker_entry_active(
-            "line_ending",
-            entry.id.as_ref(),
-            None,
-            snapshot.status_bar.line_ending_label.as_deref(),
-            &strings,
-        )
-    });
-    let opened = workbench.open_transient(TransientOverlayState::StatusPicker(picker), cx);
-    if opened {
-        workbench.set_status_picker_selected(active_idx.or(Some(0)));
-    }
-    opened
-}
+pub use crate::chrome::status_bar_pickers::{
+    build_line_ending_picker_overlay_localized, open_line_ending_picker, open_view_mode_picker,
+};

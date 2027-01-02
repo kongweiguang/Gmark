@@ -10,6 +10,7 @@ use gmark_ui::{
     visual_preferences::VisualPreferencesManager,
 };
 use gpui::{prelude::FluentBuilder, *};
+use kong_gpui_workbench::{highlight_runs, normalize_palette_query};
 
 use crate::chrome::command_palette::CommandPaletteView;
 use crate::i18n::current_i18n;
@@ -28,6 +29,7 @@ pub struct CommandPaletteSurfaceStyle {
     pub text_primary: Hsla,
     pub text_secondary: Hsla,
     pub text_disabled: Hsla,
+    pub accent: Hsla,
     pub icon: Hsla,
     pub show_shadow: bool,
 }
@@ -50,6 +52,7 @@ pub fn command_palette_surface_style(
         text_primary: wb.text_primary,
         text_secondary: wb.text_secondary,
         text_disabled: wb.text_tertiary,
+        accent: wb.accent,
         icon: wb.icon,
         show_shadow: !visual_preferences.high_contrast && overlay_material.shadow.a > 0.0,
     }
@@ -70,6 +73,10 @@ impl Render for CommandPaletteView {
         let transparent = style.overlay_material.background.opacity(0.0);
         let close_tooltip: SharedString = strings.ui_close.clone().into();
         let empty_text = strings.command_palette_no_results.clone();
+        let normalized_query = normalize_palette_query(self.input.read(cx).text());
+        let dialog_radius = d.dialog_radius.clamp(12.0, 20.0);
+        let input_radius = (dialog_radius - 12.0).max(4.0);
+        let row_radius = (dialog_radius - 10.0).max(4.0);
 
         div()
             .id("wb-command-palette-overlay")
@@ -102,7 +109,7 @@ impl Render for CommandPaletteView {
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .rounded(px(d.dialog_radius.clamp(12.0, 20.0)))
+                    .rounded(px(dialog_radius))
                     .border(px(d.dialog_border_width))
                     .border_color(style.overlay_material.border)
                     .bg(style.overlay_material.background)
@@ -126,13 +133,17 @@ impl Render for CommandPaletteView {
                                 div()
                                     .id("wb-command-palette-close")
                                     .debug_selector(|| "wb-command-palette-close".to_owned())
+                                    .role(Role::Button)
+                                    .aria_label(close_tooltip.clone())
+                                    .tab_index(0)
                                     .size(px(28.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(px(5.0))
+                                    .rounded(px(row_radius))
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(style.hover_bg))
+                                    .active(move |s| s.bg(style.selection_bg))
                                     .tooltip(move |_window, cx| {
                                         ui_tooltip(close_tooltip.clone(), cx)
                                     })
@@ -158,7 +169,7 @@ impl Render for CommandPaletteView {
                             .flex()
                             .items_center()
                             .gap(px(8.0))
-                            .rounded(px(6.0))
+                            .rounded(px(input_radius))
                             .border(px(d.dialog_border_width))
                             .border_color(style.input_material.border)
                             .bg(style.input_material.background)
@@ -177,6 +188,7 @@ impl Render for CommandPaletteView {
                             .flex_1()
                             .min_h(px(48.0))
                             .overflow_y_scroll()
+                            .track_scroll(&self.scroll_handle)
                             .px(px(8.0))
                             .pb(px(8.0))
                             .when(self.filtered.is_empty(), |this| {
@@ -224,7 +236,7 @@ impl Render for CommandPaletteView {
                                             .flex()
                                             .items_center()
                                             .gap(px(8.0))
-                                            .rounded(px(5.0))
+                                            .rounded(px(row_radius))
                                             .bg(if highlighted {
                                                 style.selection_bg
                                             } else {
@@ -258,12 +270,34 @@ impl Render for CommandPaletteView {
                                                     .overflow_hidden()
                                                     .child(
                                                         div()
+                                                            .flex()
+                                                            .items_center()
                                                             .overflow_hidden()
                                                             .text_ellipsis()
                                                             .line_clamp(1)
                                                             .text_size(px(t.dialog_body_size))
-                                                            .text_color(fg)
-                                                            .child(entry.descriptor.label.clone()),
+                                                            .children(
+                                                                highlight_runs(
+                                                                    entry.descriptor.label.as_ref(),
+                                                                    &normalized_query,
+                                                                )
+                                                                .into_iter()
+                                                                .map(|(segment, matched)| {
+                                                                    let span = div().child(
+                                                                        SharedString::from(segment),
+                                                                    );
+                                                                    if matched && enabled {
+                                                                        span.text_color(
+                                                                            style.accent,
+                                                                        )
+                                                                        .font_weight(
+                                                                            FontWeight::SEMIBOLD,
+                                                                        )
+                                                                    } else {
+                                                                        span.text_color(fg)
+                                                                    }
+                                                                }),
+                                                            ),
                                                     )
                                                     .child(
                                                         div()

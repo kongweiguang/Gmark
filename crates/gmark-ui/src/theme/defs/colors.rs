@@ -154,7 +154,9 @@ impl<'de> Deserialize<'de> for ThemeColors {
             .dialog_danger_button_bg
             .or(raw.callout_caution_border)
             .unwrap_or_else(|| Hsla::from(rgba(0xdc2626ff)));
-        let _legacy_danger_hover = raw.dialog_danger_button_hover;
+        let legacy_danger_hover = raw
+            .dialog_danger_button_hover
+            .unwrap_or_else(|| legacy_danger.opacity(0.88));
         let _legacy_danger_text = raw.dialog_danger_button_text;
 
         // The new chrome token retains the option to use the old theme; by default, it is derived from the existing surface, preventing black bars from appearing after the theme is upgraded.
@@ -191,6 +193,8 @@ impl<'de> Deserialize<'de> for ThemeColors {
             border_subtle: legacy_border,
             border_strong: legacy_border,
             danger: legacy_danger,
+            danger_hover: legacy_danger_hover,
+            danger_active: legacy_danger_hover,
             warning: raw.callout_warning_border.unwrap_or(legacy_danger),
             success: raw.callout_tip_border.unwrap_or(legacy_accent),
             info: raw.callout_note_border.unwrap_or(legacy_accent),

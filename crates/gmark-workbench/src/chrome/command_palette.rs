@@ -13,26 +13,23 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use gmark_document::{DocumentCapabilities, FormatId};
+use gmark_document::DocumentCapabilities;
 use gmark_plugin_sdk::PluginContributionRegistry;
-use gmark_ui::text::{TextInput, TextInputEvent, TextInputHostAction, TextInputOptions};
+use gmark_ui::text::{TextInput, TextInputOptions};
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, SharedString, Subscription, WeakEntity, Window,
-    prelude::*,
+    App, Context, Entity, FocusHandle, Focusable, ScrollHandle, SharedString, Subscription,
+    WeakEntity, Window, prelude::*,
 };
 
 use crate::chrome::command_palette_catalog::{
-    PaletteAction, PaletteCommandDescriptor, ResolvedPaletteCommand, ShellChromeAction,
-    default_command_palette_catalog_localized, filter_resolved_commands, is_descriptor_allowed,
-    merge_and_resolve_palette_commands, resolve_palette_commands,
+    PaletteCommandDescriptor, ResolvedPaletteCommand, ShellChromeAction,
+    default_command_palette_catalog_localized, filter_resolved_commands, resolve_palette_commands,
 };
+use crate::chrome::command_palette_dispatch::first_enabled_index;
 use crate::contracts::CommandDispatchResult;
 use crate::i18n::current_i18n;
-use crate::overlay::{CommandPaletteOverlay, TransientOverlayState};
-use crate::pane_tree::PaneSplitDirection;
+use crate::overlay::TransientOverlayState;
 use crate::workbench::Workbench;
-
-pub use kong_gpui_workbench::{highlight_runs, normalize_palette_query};
 
 pub use crate::chrome::command_palette_render::{
     CommandPaletteSurfaceStyle, command_palette_surface_style,
@@ -44,13 +41,13 @@ pub type ShellActionCallback = Arc<dyn Fn(ShellChromeAction, &mut Window, &mut A
 /// Provide a callback for the menu bar to update the list of disabled plugin IDs in real time.
 pub type DisabledPluginsProvider = Arc<dyn Fn(&App) -> BTreeSet<String> + Send + Sync>;
 
-enum DisabledPluginsSource {
+pub(super) enum DisabledPluginsSource {
     Static(BTreeSet<String>),
     Provider(DisabledPluginsProvider),
 }
 
 impl DisabledPluginsSource {
-    fn resolve(&self, cx: &App) -> BTreeSet<String> {
+    pub(super) fn resolve(&self, cx: &App) -> BTreeSet<String> {
         match self {
             Self::Static(set) => set.clone(),
             Self::Provider(provider) => provider(cx),
@@ -73,20 +70,20 @@ pub enum CommandPaletteExecution {
 
 /// Window-level command panel entity view based on `gmark-ui::text::TextInput`.
 pub struct CommandPaletteView {
-    workbench: WeakEntity<Workbench>,
+    pub(super) workbench: WeakEntity<Workbench>,
     pub(super) input: Entity<TextInput>,
     pub(super) focus_handle: FocusHandle,
-    catalog: Vec<PaletteCommandDescriptor>,
+    pub(super) scroll_handle: ScrollHandle,
+    pub(super) catalog: Vec<PaletteCommandDescriptor>,
     uses_default_catalog: bool,
-    contribution_registry: Option<Arc<PluginContributionRegistry>>,
-    disabled_plugins: DisabledPluginsSource,
-    snippet_commands: Vec<PaletteCommandDescriptor>,
+    pub(super) contribution_registry: Option<Arc<PluginContributionRegistry>>,
+    pub(super) disabled_plugins: DisabledPluginsSource,
+    pub(super) snippet_commands: Vec<PaletteCommandDescriptor>,
     pub(super) resolved: Vec<ResolvedPaletteCommand>,
     pub(super) filtered: Vec<usize>,
     pub(super) selected: usize,
     pub(super) open: bool,
-    restore_focus: Option<FocusHandle>,
-    on_shell_action: Option<ShellActionCallback>,
+    pub(super) on_shell_action: Option<ShellActionCallback>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -132,6 +129,7 @@ impl CommandPaletteView {
             subscriptions.push(cx.observe(&wb, Self::sync_open_state_from_workbench));
         }
         let focus_handle = cx.focus_handle();
+        let scroll_handle = ScrollHandle::new();
         let resolved = resolve_palette_commands(&catalog, DocumentCapabilities::default());
         let filtered = filter_resolved_commands(&resolved, "");
         let selected = first_enabled_index(&resolved, &filtered);
@@ -139,6 +137,7 @@ impl CommandPaletteView {
             workbench,
             input,
             focus_handle,
+            scroll_handle,
             catalog,
             uses_default_catalog: false,
             contribution_registry: None,
@@ -148,7 +147,6 @@ impl CommandPaletteView {
             filtered,
             selected,
             open: false,
-            restore_focus: None,
             on_shell_action: None,
             _subscriptions: subscriptions,
         }
@@ -245,8 +243,7 @@ impl CommandPaletteView {
     ///
     /// If there is a modal window currently active for `OverlayStack`, the system will refuse to open it due to window-level mutual exclusion invariants and return to `false`.
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some((capabilities, format_id, restore_focus)) = self.read_focused_pane_context(cx)
-        else {
+        let Some((capabilities, format_id)) = self.read_focused_pane_context(cx) else {
             return false;
         };
         let disabled = self.disabled_plugins.resolve(cx);
@@ -269,17 +266,16 @@ impl CommandPaletteView {
         }
 
         self.open = true;
-        self.restore_focus = restore_focus;
         let input_focus = self.input.focus_handle(cx);
         window.focus(&input_focus, cx);
+        self.scroll_handle.scroll_to_item(self.selected);
         cx.notify();
         true
     }
 
     /// Commands are synchronized only when there are changes in capabilities. Selected items that are still available will be retained, preventing notifications from causing an infinite refresh process.
     pub fn refresh_from_focused_pane(&mut self, cx: &mut Context<Self>) {
-        let Some((capabilities, format_id, restore_focus)) = self.read_focused_pane_context(cx)
-        else {
+        let Some((capabilities, format_id)) = self.read_focused_pane_context(cx) else {
             return;
         };
         let disabled = self.disabled_plugins.resolve(cx);
@@ -302,7 +298,6 @@ impl CommandPaletteView {
             })
             .unwrap_or_else(|| first_enabled_index(&self.resolved, &self.filtered));
         if self.open {
-            self.restore_focus = restore_focus;
             self.sync_overlay_snapshot(cx);
         }
         cx.notify();
@@ -343,7 +338,24 @@ impl CommandPaletteView {
             return;
         }
         let max_idx = self.filtered.len().saturating_sub(1);
-        self.selected = self.selected.saturating_add_signed(delta).min(max_idx);
+        let mut next = self.selected;
+        loop {
+            let candidate = next.saturating_add_signed(delta).min(max_idx);
+            if candidate == next {
+                break;
+            }
+            next = candidate;
+            let enabled = self
+                .filtered
+                .get(next)
+                .and_then(|idx| self.resolved.get(*idx))
+                .is_some_and(|entry| entry.enabled);
+            if enabled {
+                self.selected = next;
+                break;
+            }
+        }
+        self.scroll_handle.scroll_to_item(self.selected);
         self.sync_overlay_snapshot(cx);
         cx.notify();
     }
@@ -352,28 +364,32 @@ impl CommandPaletteView {
     pub fn select_row(&mut self, row: usize, cx: &mut Context<Self>) {
         if row < self.filtered.len() {
             self.selected = row;
+            self.scroll_handle.scroll_to_item(self.selected);
             self.sync_overlay_snapshot(cx);
             cx.notify();
         }
     }
 
-    /// Close the command panel and accurately restore the keyboard focus to the state before entering `focused_item.focus_handle(cx)`.
-    ///
-    /// The overlay will only close and restore the focus to `Workbench` when there are no modal
-    /// windows active for `OverlayStack` and the top-level transient still belongs to the command
-    /// panel itself. It will never accidentally close other overlays or active modal windows.
+    /// Close the command panel and restore focus to the live `wb.focused_item()` handle
+    /// (falling back to the workbench root handle if no pane item is focused).
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let owns_overlay = self.owns_active_overlay(cx);
         if !self.open && !owns_overlay {
             return false;
         }
         self.open = false;
-        let fallback_focus = self.restore_focus.take();
         if owns_overlay {
             let _ = self.workbench.update(cx, |wb, cx| {
                 let _ = wb.dismiss_escape(window, cx);
             });
-            if let Some(handle) = fallback_focus
+            let live_focus = self.workbench.upgrade().map(|wb| {
+                let wb_ref = wb.read(cx);
+                wb_ref
+                    .focused_item()
+                    .map(|item| item.focus_handle(cx))
+                    .unwrap_or_else(|| wb_ref.focus_handle(cx))
+            });
+            if let Some(handle) = live_focus
                 && !handle.is_focused(window)
             {
                 window.focus(&handle, cx);
@@ -407,16 +423,11 @@ impl CommandPaletteView {
             );
         if !still_owner {
             self.open = false;
-            self.restore_focus = None;
             cx.notify();
-        } else if let Some((capabilities, format_id, restore_focus)) =
-            self.read_focused_pane_context(cx)
-        {
+        } else if let Some((capabilities, format_id)) = self.read_focused_pane_context(cx) {
             let disabled = self.disabled_plugins.resolve(cx);
             if self.resolve_current(capabilities, format_id.as_ref(), &disabled) != self.resolved {
                 self.refresh_from_focused_pane(cx);
-            } else {
-                self.restore_focus = restore_focus;
             }
         }
     }
@@ -449,193 +460,4 @@ impl CommandPaletteView {
         };
         self.execute_resolved_index(index, window, cx)
     }
-
-    pub(super) fn execute_resolved_index(
-        &mut self,
-        resolved_index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> CommandPaletteExecution {
-        let Some(entry) = self.resolved.get(resolved_index).cloned() else {
-            return CommandPaletteExecution::NoSelection;
-        };
-        if !entry.enabled {
-            return CommandPaletteExecution::Disabled(entry.descriptor.id);
-        }
-        // P1: Before execution, re-read the real-time plugin disabling policies and the ability to focus on the pane. This ensures that state drift after opening the panel is avoided, preventing unauthorized distribution of resources.
-        let Some((live_caps, live_format, _)) = self.read_focused_pane_context(cx) else {
-            return CommandPaletteExecution::NoSelection;
-        };
-        let disabled = self.disabled_plugins.resolve(cx);
-        if !is_descriptor_allowed(
-            &entry.descriptor,
-            live_caps,
-            live_format.as_ref(),
-            self.contribution_registry.as_deref(),
-            &disabled,
-        ) {
-            self.refresh_from_focused_pane(cx);
-            return CommandPaletteExecution::Disabled(entry.descriptor.id);
-        }
-
-        // First, unmount the panel and restore the focus to the original pane handle, to prevent subsequent commands from misfocusing when the panel is not unmounted.
-        let _ = self.close(window, cx);
-
-        match entry.descriptor.action {
-            PaletteAction::Document(command) => {
-                let result = self
-                    .workbench
-                    .update(cx, |wb, cx| {
-                        wb.dispatch_document_command(command, window, cx)
-                    })
-                    .unwrap_or(CommandDispatchResult::Ignored);
-                CommandPaletteExecution::DispatchedDocument(result)
-            }
-            PaletteAction::Shell(shell_action) => {
-                self.dispatch_shell_action(shell_action.clone(), window, cx);
-                CommandPaletteExecution::DispatchedShell(shell_action)
-            }
-        }
-    }
-
-    fn dispatch_shell_action(
-        &self,
-        action: ShellChromeAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if matches!(&action, ShellChromeAction::Custom(raw) if raw.as_ref() == "shell:compare_files")
-        {
-            let _ = self.workbench.update(cx, |wb, cx| {
-                wb.prompt_file_comparison(window, cx);
-            });
-            return;
-        }
-        match &action {
-            ShellChromeAction::SplitRight => {
-                let _ = self.workbench.update(cx, |wb, cx| {
-                    let _ = wb.split_focused(PaneSplitDirection::Right, true, None, window, cx);
-                });
-            }
-            ShellChromeAction::SplitDown => {
-                let _ = self.workbench.update(cx, |wb, cx| {
-                    let _ = wb.split_focused(PaneSplitDirection::Down, true, None, window, cx);
-                });
-            }
-            ShellChromeAction::BalancePanes => {
-                let _ = self.workbench.update(cx, |wb, cx| wb.balance_panes(cx));
-            }
-            ShellChromeAction::ToggleWorkspaceSidebar
-            | ShellChromeAction::ToggleDocumentSidebar
-            | ShellChromeAction::OpenQuickOpen
-            | ShellChromeAction::OpenSymbolPicker
-            | ShellChromeAction::OpenLanguagePicker
-            | ShellChromeAction::OpenPreferences
-            | ShellChromeAction::CheckUpdates
-            | ShellChromeAction::Custom(_) => {}
-        }
-        if let Some(callback) = self.on_shell_action.as_ref() {
-            callback(action, window, cx);
-        }
-    }
-
-    fn resolve_current(
-        &self,
-        capabilities: DocumentCapabilities,
-        format_id: Option<&FormatId>,
-        disabled_plugins: &BTreeSet<String>,
-    ) -> Vec<ResolvedPaletteCommand> {
-        merge_and_resolve_palette_commands(
-            &self.catalog,
-            self.contribution_registry.as_deref(),
-            &self.snippet_commands,
-            capabilities,
-            format_id,
-            disabled_plugins,
-        )
-    }
-
-    fn read_focused_pane_context(
-        &self,
-        cx: &App,
-    ) -> Option<(DocumentCapabilities, Option<FormatId>, Option<FocusHandle>)> {
-        let wb = self.workbench.upgrade()?;
-        let wb_ref = wb.read(cx);
-        let focused_item = wb_ref.focused_item();
-        let capabilities = focused_item
-            .as_ref()
-            .map(|item| item.capabilities(cx))
-            .unwrap_or_default();
-        let format_id = focused_item.as_ref().map(|item| item.format_id());
-        let restore_focus = focused_item
-            .map(|item| item.focus_handle(cx))
-            .or_else(|| Some(wb_ref.focus_handle(cx)));
-        Some((capabilities, format_id, restore_focus))
-    }
-
-    fn build_overlay_snapshot(&self, cx: &App) -> CommandPaletteOverlay {
-        let query: SharedString = self.input.read(cx).text().to_owned().into();
-        let commands = self
-            .filtered
-            .iter()
-            .filter_map(|idx| self.resolved.get(*idx))
-            .map(ResolvedPaletteCommand::to_overlay_entry)
-            .collect();
-        CommandPaletteOverlay {
-            query,
-            selected_index: self.selected,
-            commands,
-        }
-    }
-
-    fn sync_overlay_snapshot(&self, cx: &mut Context<Self>) {
-        if !self.open {
-            return;
-        }
-        let overlay = self.build_overlay_snapshot(cx);
-        let _ = self.workbench.update(cx, |wb, cx| {
-            let _ = wb.open_transient(TransientOverlayState::CommandPalette(overlay), cx);
-        });
-    }
-
-    fn apply_filter(&mut self, query: &str, cx: &mut Context<Self>) {
-        self.filtered = filter_resolved_commands(&self.resolved, query);
-        self.selected = first_enabled_index(&self.resolved, &self.filtered);
-        self.sync_overlay_snapshot(cx);
-        cx.notify();
-    }
-
-    fn on_input_event(
-        &mut self,
-        _input: &Entity<TextInput>,
-        event: &TextInputEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.open {
-            return;
-        }
-        match event {
-            TextInputEvent::Changed(text) => self.apply_filter(text.as_ref(), cx),
-            TextInputEvent::Submitted(_) => {
-                let _ = self.execute_selected(window, cx);
-            }
-            TextInputEvent::Cancelled => {
-                let _ = self.close(window, cx);
-            }
-            TextInputEvent::HostAction(TextInputHostAction::FocusPrev) => self.select_prev(cx),
-            TextInputEvent::HostAction(TextInputHostAction::FocusNext) => self.select_next(cx),
-            TextInputEvent::HostAction(TextInputHostAction::Tab | TextInputHostAction::BackTab)
-            | TextInputEvent::FocusLost
-            | TextInputEvent::ImeCompositionEnded { .. }
-            | TextInputEvent::ImeCompositionFinishFailed => {}
-        }
-    }
-}
-
-fn first_enabled_index(resolved: &[ResolvedPaletteCommand], filtered: &[usize]) -> usize {
-    filtered
-        .iter()
-        .position(|idx| resolved.get(*idx).is_some_and(|entry| entry.enabled))
-        .unwrap_or(0)
 }

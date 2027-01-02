@@ -14,24 +14,17 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gmark_document::DocumentCapabilities;
 use gmark_ui::{
-    actions::DismissTransientUi, i18n::I18nManager, theme::ThemeManager,
-    visual_preferences::VisualPreferencesManager,
+    actions::DismissTransientUi, theme::ThemeManager, visual_preferences::VisualPreferencesManager,
 };
 use gpui::{prelude::FluentBuilder, *};
 
 use crate::chrome::command_palette_catalog::{PaletteAction, ShellChromeAction};
 use crate::contracts::CommandDispatchResult;
 use crate::i18n::current_i18n;
-use crate::pane_tree::PaneSplitDirection;
 use crate::workbench::Workbench;
 
-use crate::chrome::menu_bar_model::{
-    DisabledPluginsUpdate, MenuBarCacheInput, MenuBarCacheKey, MenuBarCacheUpdate,
-    borrow_shortcut_overrides, collect_runtime_scalars, find_item_enabled_in,
-    focused_format_and_menu,
-};
+use crate::chrome::menu_bar_model::{MenuBarCacheKey, find_item_enabled_in};
 pub use crate::chrome::menu_bar_model::{
     MenuBarItem, MenuBarRuntimeState, MenuBarSurfaceStyle, TopLevelMenu, default_top_level_menus,
     default_top_level_menus_for_format, default_top_level_menus_localized,
@@ -51,23 +44,25 @@ pub type RecentFilesProvider = Arc<dyn Fn(&App) -> Vec<PathBuf> + Send + Sync>;
 
 /// Custom-designed menu bar for GPUI entities.
 pub struct MenuBarView {
-    workbench: WeakEntity<Workbench>,
-    menus: Vec<TopLevelMenu>,
+    pub(super) workbench: WeakEntity<Workbench>,
+    pub(super) menus: Vec<TopLevelMenu>,
     uses_default_menus: bool,
     menu_bar_expanded: bool,
-    open_menu_index: Option<usize>,
-    open_menu_id: Option<SharedString>,
-    open_submenu_index: Option<usize>,
+    pub(super) open_menu_index: Option<usize>,
+    pub(super) open_menu_id: Option<SharedString>,
+    pub(super) open_submenu_index: Option<usize>,
     trigger_bounds: Rc<RefCell<Vec<Option<Bounds<Pixels>>>>>,
-    focus_handle: FocusHandle,
-    restore_focus: Option<FocusHandle>,
-    on_shell_action: Option<MenuShellActionCallback>,
-    recent_files_provider: Option<RecentFilesProvider>,
-    disabled_plugins: BTreeSet<String>,
-    disabled_plugins_provider: Option<crate::chrome::command_palette::DisabledPluginsProvider>,
-    cache_key: Option<MenuBarCacheKey>,
+    pub(super) focus_handle: FocusHandle,
+    pub(super) restore_focus: Option<FocusHandle>,
+    pub(super) restore_focus_item_id: Option<crate::contracts::PaneItemId>,
+    pub(super) on_shell_action: Option<MenuShellActionCallback>,
+    pub(super) recent_files_provider: Option<RecentFilesProvider>,
+    pub(super) disabled_plugins: BTreeSet<String>,
+    pub(super) disabled_plugins_provider:
+        Option<crate::chrome::command_palette::DisabledPluginsProvider>,
+    pub(super) cache_key: Option<MenuBarCacheKey>,
     #[cfg(test)]
-    menu_rebuild_count: u64,
+    pub(super) menu_rebuild_count: u64,
 }
 
 impl Focusable for MenuBarView {
@@ -106,6 +101,7 @@ impl MenuBarView {
             trigger_bounds: Rc::new(RefCell::new(vec![None; count])),
             focus_handle: cx.focus_handle(),
             restore_focus: None,
+            restore_focus_item_id: None,
             on_shell_action: None,
             recent_files_provider: None,
             disabled_plugins: BTreeSet::new(),
@@ -227,6 +223,11 @@ impl MenuBarView {
         if self.open_menu_index.is_some() && self.restore_focus.is_some() {
             return;
         }
+        let focused_item = self
+            .workbench
+            .upgrade()
+            .and_then(|wb| wb.read(cx).focused_item());
+        self.restore_focus_item_id = focused_item.as_ref().map(|item| item.item_id());
         if let Some(focused) = window.focused(cx)
             && focused != self.focus_handle
         {
@@ -235,22 +236,35 @@ impl MenuBarView {
         }
         self.restore_focus = self.workbench.upgrade().map(|wb| {
             let view = wb.read(cx);
-            view.focused_item()
+            focused_item
                 .map(|item| item.focus_handle(cx))
                 .unwrap_or_else(|| view.focus_handle(cx))
         });
     }
 
-    /// Restore the focus to the editor/input box before the menu was opened. If it is missing, revert to the current focus pane item or the root handle of the workbench.
+    /// Restore focus to the previously focused handle only if the focused workbench pane item
+    /// still matches the captured `PaneItemId` (preserving inner block/TextInput focus and
+    /// selection); otherwise re-derive from `wb.focused_item()` or the workbench root.
     pub(super) fn restore_focus_to_target(&mut self, window: &mut Window, cx: &mut App) {
-        let target = self.restore_focus.take().or_else(|| {
-            self.workbench.upgrade().map(|wb| {
+        let captured = self.restore_focus.take();
+        let captured_item_id = self.restore_focus_item_id.take();
+        let target = self
+            .workbench
+            .upgrade()
+            .map(|wb| {
                 let view = wb.read(cx);
-                view.focused_item()
+                let live_item = view.focused_item();
+                let live_item_id = live_item.as_ref().map(|item| item.item_id());
+                if let Some(ref cap) = captured
+                    && live_item_id == captured_item_id
+                {
+                    return cap.clone();
+                }
+                live_item
                     .map(|item| item.focus_handle(cx))
                     .unwrap_or_else(|| view.focus_handle(cx))
             })
-        });
+            .or(captured);
         if let Some(handle) = target
             && !handle.is_focused(window)
         {
@@ -449,142 +463,6 @@ impl MenuBarView {
                 true
             }
         }
-    }
-
-    fn dispatch_shell_action(
-        &self,
-        action: ShellChromeAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if matches!(&action, ShellChromeAction::Custom(raw) if raw.as_ref() == "shell:compare_files")
-        {
-            let _ = self.workbench.update(cx, |wb, cx| {
-                wb.prompt_file_comparison(window, cx);
-            });
-            return;
-        }
-        match &action {
-            ShellChromeAction::SplitRight => {
-                let _ = self.workbench.update(cx, |wb, cx| {
-                    let _ = wb.split_focused(PaneSplitDirection::Right, true, None, window, cx);
-                });
-            }
-            ShellChromeAction::SplitDown => {
-                let _ = self.workbench.update(cx, |wb, cx| {
-                    let _ = wb.split_focused(PaneSplitDirection::Down, true, None, window, cx);
-                });
-            }
-            ShellChromeAction::BalancePanes => {
-                let _ = self.workbench.update(cx, |wb, cx| {
-                    wb.balance_panes(cx);
-                });
-            }
-            ShellChromeAction::ToggleWorkspaceSidebar
-            | ShellChromeAction::ToggleDocumentSidebar
-            | ShellChromeAction::OpenQuickOpen
-            | ShellChromeAction::OpenSymbolPicker
-            | ShellChromeAction::OpenLanguagePicker
-            | ShellChromeAction::OpenPreferences
-            | ShellChromeAction::CheckUpdates
-            | ShellChromeAction::Custom(_) => {}
-        }
-        if let Some(cb) = self.on_shell_action.as_ref() {
-            cb(action, window, cx);
-        }
-    }
-
-    /// The menu tree is only recreated when there are changes to the input values in the default menu configuration. This prevents the need to clone the configuration and allocate 5 primary menus every frame.
-    fn sync_default_menus(&mut self, cx: &App) -> bool {
-        let i18n_manager = cx.try_global::<I18nManager>();
-        let recent = self
-            .recent_files_provider
-            .as_ref()
-            .map(|provider| provider(cx))
-            .unwrap_or_default();
-        let (format_id, custom_menu) = focused_format_and_menu(&self.workbench, cx);
-        let scalars = collect_runtime_scalars(&self.workbench, cx);
-        let shortcut_overrides = borrow_shortcut_overrides(cx);
-        let dynamic_disabled = self
-            .disabled_plugins_provider
-            .as_ref()
-            .map(|provider| provider(cx));
-        let disabled_ref = dynamic_disabled.as_ref().unwrap_or(&self.disabled_plugins);
-
-        let input = MenuBarCacheInput {
-            i18n_manager,
-            recent_files: &recent,
-            format_id: format_id.as_ref(),
-            custom_menu: custom_menu.as_ref(),
-            scalars,
-            shortcut_overrides,
-            disabled_plugins: disabled_ref,
-        };
-        if self
-            .cache_key
-            .as_ref()
-            .is_some_and(|key| key.matches(&input))
-        {
-            return false;
-        }
-
-        let disabled_update = match dynamic_disabled {
-            Some(set) => DisabledPluginsUpdate::Dynamic(set),
-            None => DisabledPluginsUpdate::Static(&self.disabled_plugins),
-        };
-        let update = MenuBarCacheUpdate {
-            i18n_manager,
-            recent_files: recent,
-            format_id,
-            custom_menu,
-            scalars,
-            shortcut_overrides,
-            disabled: disabled_update,
-        };
-        let cache = match self.cache_key.as_mut() {
-            Some(existing) => {
-                existing.update(update);
-                existing
-            }
-            None => self.cache_key.insert(MenuBarCacheKey::from_update(update)),
-        };
-        self.menus = cache.build_menus();
-        #[cfg(test)]
-        {
-            self.menu_rebuild_count += 1;
-        }
-        true
-    }
-
-    /// After the menu tree is rebuilt, validate the currently expanded items based on the stable
-    /// menu ID. If changes in the backend format or plugin policies cause the original menu to
-    /// disappear/move, close the dropdown and restore the focus to the original target when the
-    /// menu bar still has focus, to avoid keeping the focus on the closed MenuBarView (BUG-039).
-    fn validate_open_menu_after_rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let open_menu_changed = self.open_menu_index.is_some_and(|idx| {
-            self.menus.get(idx).is_none_or(|menu| {
-                self.open_menu_id
-                    .as_ref()
-                    .is_some_and(|expected_id| &menu.id != expected_id)
-            })
-        });
-        if open_menu_changed {
-            self.open_menu_index = None;
-            self.open_menu_id = None;
-            self.open_submenu_index = None;
-            if self.focus_handle.is_focused(window) {
-                self.restore_focus_to_target(window, cx);
-            } else {
-                self.restore_focus = None;
-            }
-        }
-    }
-
-    fn focused_capabilities(&self, cx: &App) -> DocumentCapabilities {
-        self.workbench
-            .upgrade()
-            .map(|wb| wb.read(cx).focused_capabilities(cx))
-            .unwrap_or_default()
     }
 }
 

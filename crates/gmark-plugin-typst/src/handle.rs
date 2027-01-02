@@ -17,7 +17,7 @@ use gmark_plugin_sdk::{
     AnyPaneItem, CommandDispatchResult, DetachGuard, DetachedPaneState, DiscardOutcome,
     DocumentCommand, DocumentMenuContribution, ExportPayload, OutlineContribution,
     OutlineEntryContribution, PaneItemHandle, PaneItemId, PanePersistencePolicy, PreparedSave,
-    SaveMode, StatusBarContribution, StatusBarSegment,
+    SaveMode, StatusBarContribution,
 };
 use gmark_session::{DocumentHandle, DocumentId};
 use gmark_ui::accessibility::{
@@ -268,54 +268,7 @@ impl PaneItemHandle for TypstPaneItemHandle {
         let mode = doc.mode();
         let src_contrib = doc.source_view().read(cx).status_bar_contribution();
         let prev = doc.preview_view().read(cx);
-
-        let mut custom_segments = Vec::new();
-        let page_count = if prev.is_source_empty() {
-            0
-        } else {
-            prev.layout().page_count()
-        };
-        if page_count > 0 {
-            let current = prev
-                .layout()
-                .current_page()
-                .saturating_add(1)
-                .min(page_count);
-            custom_segments.push(StatusBarSegment {
-                id: "typst-pages".into(),
-                label: strings.page_count_status(current, page_count),
-                tooltip: Some(strings.page_status_tooltip()),
-            });
-        }
-        if prev.is_compiling() {
-            custom_segments.push(StatusBarSegment {
-                id: "typst-compile-state".into(),
-                label: strings.compiling_label(),
-                tooltip: None,
-            });
-        }
-        let (errors, warnings) = prev.diagnostic_counts();
-        if errors > 0 || warnings > 0 {
-            let diag_tooltip = prev.diagnostics().first().map(|d| {
-                let mut parts = Vec::new();
-                if let Some(p) = prev.format_diagnostic_path(d.path.as_deref()) {
-                    parts.push(p);
-                }
-                if let Some(l) = d.line {
-                    parts.push(format!("L{l}"));
-                }
-                if parts.is_empty() {
-                    SharedString::from(d.message.clone())
-                } else {
-                    SharedString::from(format!("{} — {}", parts.join(":"), d.message))
-                }
-            });
-            custom_segments.push(StatusBarSegment {
-                id: "typst-diagnostics".into(),
-                label: strings.error_count_badge(errors, warnings),
-                tooltip: diag_tooltip,
-            });
-        }
+        let custom_segments = crate::handle_status::build_typst_status_segments(prev, &strings);
 
         let mode_label = match mode {
             TypstViewMode::Source => strings.mode_source_label(),

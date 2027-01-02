@@ -178,7 +178,7 @@ impl RenderOnce for PopupMenuItem {
             .bg(if self.highlighted && !disabled {
                 style.item_highlighted
             } else {
-                hsla(0.0, 0.0, 0.0, 0.0)
+                gpui::transparent_black()
             })
             .when(!disabled, |this| {
                 this.cursor_pointer().hover(move |s| s.bg(style.item_hover))

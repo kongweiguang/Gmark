@@ -133,6 +133,7 @@ impl StructuredSubdomain for JsonGraphState {
             id: "structured-summary".into(),
             label: i18n::json_graph_nodes_count(cx, self.nodes().len()),
             tooltip: Some(i18n::json_graph_nodes_tooltip(cx)),
+            ..StatusBarSegment::default()
         }
     }
 
@@ -223,6 +224,7 @@ impl StructuredSubdomain for TabularState {
                 self.model.column_count()
             )),
             tooltip: Some(i18n::tabular_rows_cols_tooltip(cx)),
+            ..StatusBarSegment::default()
         }
     }
 
@@ -317,6 +319,7 @@ impl StructuredSubdomain for JsonLinesState {
             id: "structured-summary".into(),
             label: i18n::jsonl_status_summary(cx, valid, total, invalid),
             tooltip: Some(i18n::jsonl_status_tooltip(cx)),
+            ..StatusBarSegment::default()
         }
     }
 
