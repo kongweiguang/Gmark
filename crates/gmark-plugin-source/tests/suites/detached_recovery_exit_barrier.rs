@@ -19,6 +19,7 @@ use tempfile::TempDir;
 /// reason to allow the second attempt to succeed despite any errors.
 #[gpui::test]
 fn detached_recovery_flush_failure_stays_sticky_across_exit_checks(cx: &mut TestAppContext) {
+    let _exit_barrier_guard = crate::lock_exit_barrier();
     common::init_test_app(cx);
     let directory = TempDir::new().expect("tempdir");
     let path = directory.path().join("detached-failure.txt");
@@ -70,4 +71,9 @@ fn detached_recovery_flush_failure_stays_sticky_across_exit_checks(cx: &mut Test
         "detached recovery failure must remain sticky on every later exit check"
     );
     assert_eq!(second, third);
+
+    fs::remove_file(&recovery_dir).expect("remove blocker during teardown");
+    fs::create_dir_all(&recovery_dir).expect("create recovery dir during teardown");
+    gmark_plugin_source::flush_recovery_workers(Duration::from_secs(5))
+        .expect("teardown must clear detached recovery state for subsequent tests");
 }

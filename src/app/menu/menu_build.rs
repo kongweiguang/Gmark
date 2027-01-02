@@ -368,7 +368,7 @@ pub(super) fn build_menus_with_context(
     let mut menus = vec![
         app_menu,
         Menu {
-            name: strings.menu_file.into(),
+            name: strings.menu_file.clone().into(),
             disabled: false,
             items: file_items,
         },
@@ -378,7 +378,7 @@ pub(super) fn build_menus_with_context(
             items: edit_items,
         },
         Menu {
-            name: strings.menu_view.into(),
+            name: strings.menu_view.clone().into(),
             disabled: false,
             items: view_items,
         },

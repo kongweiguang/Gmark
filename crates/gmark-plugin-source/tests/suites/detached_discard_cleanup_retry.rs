@@ -20,6 +20,7 @@ use tempfile::TempDir;
 fn detached_discard_cleanup_failure_retries_after_repair_without_resurrection(
     cx: &mut TestAppContext,
 ) {
+    let _exit_barrier_guard = crate::lock_exit_barrier();
     common::init_test_app(cx);
     let dir = TempDir::new().expect("tempdir");
     let path = dir.path().join("detached-discard.txt");

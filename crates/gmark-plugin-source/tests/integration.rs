@@ -8,12 +8,6 @@ mod common;
 mod audit_lane3_regressions;
 #[path = "suites/closure_commands_scroll_and_i18n.rs"]
 mod closure_commands_scroll_and_i18n;
-#[path = "suites/detached_discard_cleanup_retry.rs"]
-mod detached_discard_cleanup_retry;
-#[path = "suites/detached_recovery_exit_barrier.rs"]
-mod detached_recovery_exit_barrier;
-#[path = "suites/detached_recovery_retry_recovery.rs"]
-mod detached_recovery_retry_recovery;
 #[path = "suites/diff_rework_regressions.rs"]
 mod diff_rework_regressions;
 #[path = "suites/fold_projection.rs"]

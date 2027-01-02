@@ -22,6 +22,7 @@ use tempfile::TempDir;
 fn detached_recovery_retries_after_directory_repair_and_replays_final_snapshot(
     cx: &mut TestAppContext,
 ) {
+    let _exit_barrier_guard = crate::lock_exit_barrier();
     common::init_test_app(cx);
     let directory = TempDir::new().expect("tempdir");
     let path = directory.path().join("detached-retry.txt");
