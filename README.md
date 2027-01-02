@@ -181,7 +181,7 @@ In **Files & Opening Modes**, you can choose default views independently for Mar
   <img
     src="assets/screenshots/gmark-settings.png"
     width="1040"
-    alt="Gmark v0.3.0 Settings page with ten sections in three groups on the left and default opening modes per format on the right"
+    alt="Gmark v0.3.1 Settings page with ten sections in three groups on the left and default opening modes per format on the right"
   />
 </p>
 

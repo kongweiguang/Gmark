@@ -4387,7 +4387,7 @@ dependencies = [
 
 [[package]]
 name = "gmark"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "accesskit 0.24.1",
  "anyhow",
