@@ -299,6 +299,8 @@ fn virtual_mixed_document_lazy_outline_tracks_edits_and_new_headings(cx: &mut Te
     assert!(
         vcx.update(|_window, cx| view.update(cx, |view, cx| view.sync_from_shared_document(cx)))
     );
+    // Debug builds on loaded CI runners can exceed the 4ms UI sync budget and defer projection to the background executor.
+    vcx.run_until_parked();
     vcx.read(|cx| {
         let view_ref = view.read(cx);
         let titles: Vec<String> = view_ref

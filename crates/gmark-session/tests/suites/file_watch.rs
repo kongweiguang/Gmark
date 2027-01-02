@@ -3,11 +3,20 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use futures::channel::mpsc::TryRecvError;
+use futures::channel::mpsc::{TryRecvError, UnboundedReceiver};
 use gmark_session::io::file_watch::{
     FileWatchSignal, external_conflict_for_snapshot, same_watch_path, start_file_watch,
 };
 use gmark_session::recovery::fingerprint_contents;
+
+/// Waits past the debounce window and discards initial events delivered asynchronously for files
+/// created right before subscribing (notably macOS FSEvents kernel coalescing).
+fn drain_initial_watch_events(receivers: &mut [&mut UnboundedReceiver<FileWatchSignal>]) {
+    std::thread::sleep(Duration::from_millis(400));
+    for receiver in receivers {
+        while receiver.try_recv().is_ok() {}
+    }
+}
 
 #[test]
 fn watch_path_filter_rejects_unrelated_siblings() {
@@ -55,6 +64,7 @@ fn watcher_survives_atomic_replacement_and_filters_siblings() {
     std::fs::write(&path, "base").unwrap();
     std::fs::write(&sibling, "base").unwrap();
     let (_guard, mut receiver) = start_file_watch(path.clone()).unwrap();
+    drain_initial_watch_events(&mut [&mut receiver]);
 
     std::fs::write(&sibling, "sibling edit").unwrap();
     std::thread::sleep(Duration::from_millis(500));
@@ -89,6 +99,7 @@ fn multiplexed_watches_isolate_events_and_unwatch_cleanly_on_drop() {
 
     let (first_guard, mut first_rx) = start_file_watch(first.clone()).unwrap();
     let (second_guard, mut second_rx) = start_file_watch(second.clone()).unwrap();
+    drain_initial_watch_events(&mut [&mut first_rx, &mut second_rx]);
 
     gmark_document::atomic_write(&first, b"one updated").unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -125,6 +136,7 @@ fn multiplexed_watches_isolate_events_and_unwatch_cleanly_on_drop() {
     }
 
     drop(second_guard);
+    while second_rx.try_recv().is_ok() {}
     std::fs::write(&second, "two after drop").unwrap();
     std::thread::sleep(Duration::from_millis(400));
     assert!(!matches!(
