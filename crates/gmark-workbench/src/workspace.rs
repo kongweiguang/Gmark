@@ -87,7 +87,8 @@ pub use tree::{
     filter_workspace_tree, flatten_visible_rows, flatten_visible_rows_with_options,
     insert_workspace_directory, insert_workspace_file, normalize_workspace_path, path_is_within,
     paths_match, relative_display, remove_workspace_path, scan_single_directory_children,
-    scan_workspace, snapshot_path_is_directory, sort_workspace_tree, stable_node_hash,
+    scan_workspace, scan_workspace_root_preview, snapshot_path_is_directory, sort_workspace_tree,
+    stable_node_hash,
 };
 pub use view::{
     TreeRevision, WorkspaceContextMenuItem, WorkspaceContextMenuState, WorkspaceContextTarget,

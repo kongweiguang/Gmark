@@ -20,8 +20,8 @@ use gmark_config::{AppDirs, PackKind};
 #[cfg(test)]
 use gpui::BorrowAppContext as _;
 use gpui::{App, Global, Task};
-use notify_debouncer_full::notify::{RecommendedWatcher, RecursiveMode};
-use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
+use notify_debouncer_full::notify::{Config, RecommendedWatcher, RecursiveMode};
+use notify_debouncer_full::{DebounceEventResult, Debouncer, NoCache, new_debouncer_opt};
 
 use super::extension_packs::{
     ExtensionWatchEvent, ReloadGenerationGuard, classify_pack_event_kind, is_relevant_pack_file,
@@ -36,7 +36,7 @@ const PACK_WATCH_DEBOUNCE: Duration = Duration::from_millis(250);
 /// canceled, and the background watch threads are stopped.
 pub(crate) struct ExtensionPackWatchState {
     _reload_task: Option<Task<()>>,
-    debouncer: Option<Debouncer<RecommendedWatcher, RecommendedCache>>,
+    debouncer: Option<Debouncer<RecommendedWatcher, NoCache>>,
     reload_guard: ReloadGenerationGuard,
 }
 
@@ -208,11 +208,11 @@ fn prepare_pack_watch_dirs(dirs: &AppDirs) -> Vec<PathBuf> {
 fn start_debouncer<F>(
     directories: &[PathBuf],
     mut on_paths: F,
-) -> anyhow::Result<Debouncer<RecommendedWatcher, RecommendedCache>>
+) -> anyhow::Result<Debouncer<RecommendedWatcher, NoCache>>
 where
     F: FnMut(&[PathBuf]) + Send + 'static,
 {
-    let mut debouncer = new_debouncer(
+    let mut debouncer = new_debouncer_opt(
         PACK_WATCH_DEBOUNCE,
         None,
         move |result: DebounceEventResult| match result {
@@ -229,6 +229,8 @@ where
                 eprintln!("extension pack watcher error: {errors:?}");
             }
         },
+        NoCache,
+        Config::default(),
     )?;
 
     for dir in directories {

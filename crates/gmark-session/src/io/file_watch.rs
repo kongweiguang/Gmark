@@ -15,9 +15,9 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use notify_debouncer_full::notify::{RecommendedWatcher, RecursiveMode};
+use notify_debouncer_full::notify::{Config, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{
-    DebounceEventResult, DebouncedEvent, Debouncer, RecommendedCache, new_debouncer,
+    DebounceEventResult, DebouncedEvent, Debouncer, NoCache, new_debouncer_opt,
 };
 
 pub use crate::io::ports::FileWatchSignal;
@@ -45,7 +45,7 @@ struct DirWatch {
 }
 
 struct HubInner {
-    debouncer: Option<Debouncer<RecommendedWatcher, RecommendedCache>>,
+    debouncer: Option<Debouncer<RecommendedWatcher, NoCache>>,
     watched_dirs: HashMap<String, DirWatch>,
 }
 
@@ -79,10 +79,12 @@ impl WatchHub {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if inner.debouncer.is_none() {
             let subscribers = Arc::clone(&self.subscribers);
-            let debouncer = new_debouncer(
+            let debouncer = new_debouncer_opt(
                 FILE_WATCH_DEBOUNCE,
                 None,
                 move |result: DebounceEventResult| dispatch_debounce_result(&subscribers, result),
+                NoCache,
+                Config::default(),
             )?;
             inner.debouncer = Some(debouncer);
         }

@@ -16,7 +16,7 @@ use std::sync::{
 use gmark_ui::text::TextInput;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, Point, Subscription, Task,
-    UniformListScrollHandle, WeakEntity, Window, prelude::*,
+    UniformListScrollHandle, WeakEntity, Window,
 };
 
 use crate::workbench::Workbench;
@@ -348,26 +348,26 @@ impl WorkspaceSidebarView {
             self.drop_copy_generation = self.drop_copy_generation.wrapping_add(1);
             self.operation_task = None;
             self.drop_copy_task = None;
+            self.selected_path = None;
+            self.focused_file_path = None;
+            self.expanded.clear();
+            self.truncated_dir_ids.clear();
+            self.loading_dirs.clear();
+            self.lazy_load_queue.clear();
+            self.dir_mutation_versions.clear();
+            self.pending_reveal_target = None;
+            self.rebuild_visible_rows();
+            self.last_revealed_row_index = None;
+            self.drop_copy_notice = None;
+            self.context_menu = None;
+            self.operation_dialog = None;
+            self.operation_error = None;
+            self.search_panel.reset_on_root_change();
         }
         self.root = Some(normalized.clone());
         self.sync_slot_mirror();
-        self.selected_path = None;
-        self.focused_file_path = None;
-        self.expanded.clear();
-        self.truncated_dir_ids.clear();
-        self.loading_dirs.clear();
-        self.lazy_load_queue.clear();
-        self.dir_mutation_versions.clear();
-        self.pending_reveal_target = None;
-        self.rebuild_visible_rows();
-        self.last_revealed_row_index = None;
-        self.drop_copy_notice = None;
-        self.context_menu = None;
-        self.operation_dialog = None;
-        self.operation_error = None;
-        self.search_panel.reset_on_root_change();
         self.ensure_fs_watcher(&normalized, cx);
-        self.start_scan(normalized, cx);
+        self.start_scan_normalized(normalized, cx);
     }
 
     /// Synchronously runs one file-tree scan and refreshes the snapshot (suitable for headless tests or explicit refresh).
@@ -392,63 +392,11 @@ impl WorkspaceSidebarView {
     /// `lazy_cancel`, so any lazy result carrying an old `TreeRevision` is discarded immediately on completion.
     pub fn start_scan(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         let root = normalize_workspace_path(&root);
-        if let Some(prev) = self.scan_cancel.take() {
-            prev.store(true, Ordering::Release);
-        }
-        // Cancel and invalidate ALL in-flight lazy loads on every full scan.
-        self.cancel_all_lazy_loads();
-        let generation = self.scan_generation.wrapping_add(1);
-        self.scan_generation = generation;
-        self.tree_revision = TreeRevision::new(&root, generation);
-        let start_mutation_revision = self.workspace_mutation_revision;
-        let origin_root_key = path_identity_key(&root);
-        // Fresh cancel flag for the next generation of lazy loads.
-        self.lazy_cancel = Some(Arc::new(AtomicBool::new(false)));
-        self.pending_reveal_target = None;
-        self.last_revealed_row_index = None;
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.scan_cancel = Some(Arc::clone(&cancel));
-        self.scan_state = WorkspaceScanState::Scanning { generation };
-        let options = self.scan_options();
-        self.scan_task = Some(cx.spawn(async move |this, cx| {
-            let scanned = cx
-                .background_spawn(async move { scan_workspace(&root, &options, &cancel) })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                if view.scan_generation != generation {
-                    return;
-                }
-                view.scan_task = None;
-                match scanned {
-                    Ok(result) => {
-                        let same_root = view.root.as_deref().map(path_identity_key).as_deref()
-                            == Some(origin_root_key.as_str());
-                        if same_root && view.workspace_mutation_revision != start_mutation_revision
-                        {
-                            // A successful disk mutation happened during the full scan: never overwrite the incremental tree with a stale snapshot;
-                            // instead keep the current tree and coalesce into one replacement rescan.
-                            if let Some(current_root) = view.root.clone() {
-                                view.start_scan(current_root, cx);
-                            }
-                            return;
-                        }
-                        view.apply_scan_result(result, generation, cx);
-                    }
-                    Err(error) => {
-                        view.scan_state = WorkspaceScanState::Failed {
-                            generation,
-                            error: error.to_string(),
-                        };
-                    }
-                }
-                cx.notify();
-            });
-        }));
-        cx.notify();
+        self.start_scan_normalized(root, cx);
     }
 
     /// Cancels all in-flight lazy directory loads and clears pending queue entries.
-    fn cancel_all_lazy_loads(&mut self) {
+    pub(super) fn cancel_all_lazy_loads(&mut self) {
         if let Some(cancel) = self.lazy_cancel.take() {
             cancel.store(true, Ordering::Release);
         }
@@ -485,7 +433,7 @@ impl WorkspaceSidebarView {
     }
 
     /// Applies one successful snapshot; same-root rescans preserve expansion state and selection based on stable path IDs.
-    fn apply_scan_result(
+    pub(super) fn apply_scan_result(
         &mut self,
         result: WorkspaceScanResult,
         generation: u64,

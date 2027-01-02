@@ -106,6 +106,7 @@ impl WorkspaceSidebarView {
             .iter()
             .any(|row| row.expanded && self.truncated_dir_ids.contains(&row.id));
         self.cached_visible_rows = Arc::new(rows);
+        self.sync_watcher_filter_state();
     }
 
     /// Returns the visible file-tree rows under the current expansion state (cloned from cache, avoiding repeated whole-tree traversal).

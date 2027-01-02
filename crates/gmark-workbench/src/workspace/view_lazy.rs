@@ -10,20 +10,173 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, atomic::AtomicBool};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use gpui::{Context, ScrollStrategy, prelude::*};
 
 use super::paths::{file_node_id, path_identity_eq, path_identity_is_within, path_identity_key};
 use super::tree::{
-    WorkspaceTreeKind, WorkspaceTreeNode, scan_single_directory_children, sort_workspace_tree,
+    WorkspaceScanState, WorkspaceTreeKind, WorkspaceTreeNode, scan_single_directory_children,
+    scan_workspace_root_preview, scan_workspace_with_gitignore, sort_workspace_tree,
 };
-use super::view::WorkspaceSidebarView;
+use super::view::{TreeRevision, WorkspaceSidebarView};
 
 /// Upper bound on concurrent lazy directory loads, preventing one expansion of multiple large directories from saturating background tasks.
 pub(super) const MAX_CONCURRENT_LAZY_LOADS: usize = 4;
 
 impl WorkspaceSidebarView {
+    /// Runs a two-stage progressive background scan (instant root preview when `file_tree` is empty, then full bounded BFS) on an already-normalized root.
+    ///
+    /// Preserves `pending_reveal_target` across same-root refreshes so debounced external watcher updates never abort an active reveal flow.
+    pub(super) fn start_scan_normalized(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        if let Some(prev) = self.scan_cancel.take() {
+            prev.store(true, Ordering::Release);
+        }
+        // Cancel and invalidate ALL in-flight lazy loads on every full scan.
+        self.cancel_all_lazy_loads();
+        let generation = self.scan_generation.wrapping_add(1);
+        self.scan_generation = generation;
+        self.tree_revision = TreeRevision::new(&root, generation);
+        let start_mutation_revision = self.workspace_mutation_revision;
+        let origin_root_key = path_identity_key(&root);
+        // Fresh cancel flag for the next generation of lazy loads.
+        self.lazy_cancel = Some(Arc::new(AtomicBool::new(false)));
+        self.last_revealed_row_index = None;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.scan_cancel = Some(Arc::clone(&cancel));
+        self.scan_state = WorkspaceScanState::Scanning { generation };
+        let needs_preview = self.file_tree.is_none();
+        let initial_options = self.scan_options();
+        self.scan_task = Some(cx.spawn(async move |this, cx| {
+            let mut full_options = initial_options.clone();
+            if needs_preview {
+                let preview_root = root.clone();
+                let preview_options = initial_options;
+                let preview_cancel = Arc::clone(&cancel);
+                let preview = cx
+                    .background_spawn(async move {
+                        scan_workspace_root_preview(
+                            &preview_root,
+                            &preview_options,
+                            &preview_cancel,
+                        )
+                    })
+                    .await;
+                let mut should_continue = true;
+                let _ = this.update(cx, |view, cx| {
+                    if view.scan_generation != generation {
+                        should_continue = false;
+                        return;
+                    }
+                    match preview {
+                        Ok((result, root_gitignore)) => {
+                            view.update_watcher_gitignore(Some(root_gitignore));
+                            if view.file_tree.is_none()
+                                && view.workspace_mutation_revision == start_mutation_revision
+                            {
+                                view.apply_preview_scan_result(result, generation, cx);
+                            }
+                            full_options = view.scan_options();
+                        }
+                        Err(error) => {
+                            should_continue = false;
+                            if !cancel.load(Ordering::Acquire) {
+                                view.scan_task = None;
+                                view.scan_state = WorkspaceScanState::Failed {
+                                    generation,
+                                    error: error.to_string(),
+                                };
+                                cx.notify();
+                            }
+                        }
+                    }
+                });
+                if !should_continue {
+                    return;
+                }
+            }
+            let scanned = cx
+                .background_spawn(async move {
+                    scan_workspace_with_gitignore(&root, &full_options, &cancel)
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.scan_generation != generation {
+                    return;
+                }
+                view.scan_task = None;
+                match scanned {
+                    Ok((result, root_gitignore)) => {
+                        let same_root = view.root.as_deref().map(path_identity_key).as_deref()
+                            == Some(origin_root_key.as_str());
+                        if same_root && view.workspace_mutation_revision != start_mutation_revision
+                        {
+                            // A successful disk mutation happened during the full scan: never overwrite the incremental tree with a stale snapshot;
+                            // instead keep the current tree and coalesce into one replacement rescan.
+                            if let Some(current_root) = view.root.clone() {
+                                view.start_scan_normalized(current_root, cx);
+                            }
+                            return;
+                        }
+                        view.update_watcher_gitignore(Some(root_gitignore));
+                        view.apply_scan_result(result, generation, cx);
+                    }
+                    Err(error) => {
+                        view.scan_state = WorkspaceScanState::Failed {
+                            generation,
+                            error: error.to_string(),
+                        };
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Applies the Stage 1 root-only preview snapshot so the sidebar renders immediately while Stage 2 runs the full BFS scan.
+    ///
+    /// Keeps `scan_state` in `Scanning { generation }` while advancing `applied_revision` to the current generation so users can
+    /// click and lazy-expand any root directory immediately before the background scan finishes.
+    pub(super) fn apply_preview_scan_result(
+        &mut self,
+        result: super::tree::WorkspaceScanResult,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let same_root = self
+            .root
+            .as_deref()
+            .is_some_and(|root| path_identity_eq(root, &result.root));
+        if !same_root {
+            return;
+        }
+        let root_id = result.tree.id.clone();
+        let truncated_dirs = result.truncated_dirs;
+        self.root = Some(result.root.clone());
+        self.file_tree = Some(result.tree);
+        self.all_files = result.all_files;
+        self.truncated_dir_ids.clear();
+        for dir in &truncated_dirs {
+            let node_id = self
+                .file_tree
+                .as_ref()
+                .and_then(|tree| find_node_by_path(tree, dir))
+                .map(|node| node.id.clone())
+                .unwrap_or_else(|| file_node_id(dir));
+            self.truncated_dir_ids.insert(node_id);
+        }
+        self.file_index_revision = self.file_index_revision.wrapping_add(1);
+        self.expanded.insert(root_id);
+        self.applied_revision = super::view::TreeRevision::new(&result.root, generation);
+        self.rebuild_visible_rows();
+        self.sync_slot_mirror();
+        cx.notify();
+    }
+
     /// Collapses all folders except the root node; if the selection becomes hidden, moves it to the root path, rebuilds visible rows, and notifies.
     pub fn collapse_all_folders(&mut self, cx: &mut Context<Self>) {
         let root_id = self.file_tree.as_ref().map(|tree| tree.id.clone());

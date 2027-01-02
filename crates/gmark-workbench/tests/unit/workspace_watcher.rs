@@ -244,3 +244,118 @@ fn fs_watcher_auto_refreshes_external_create_rename_delete_and_root_switch(
         });
     });
 }
+
+#[test]
+fn event_filter_suppresses_collapsed_gitignored_dir_and_allows_root_or_expanded_ignored_dir() {
+    let temp = TempDir::new().expect("temp dir");
+    let root = normalize_workspace_path(temp.path());
+    fs::write(root.join(".gitignore"), "target/\n").expect("gitignore");
+    let mut gitignore = GitIgnoreStack::new(&root);
+    gitignore.push_dir(&root);
+
+    let mut filter = WatcherFilterState {
+        root_gitignore: Some(Arc::new(gitignore)),
+        expanded_ignored_dir_keys: HashSet::new(),
+    };
+
+    // Descendants of a collapsed ignored directory are suppressed (prevents cargo build rescan storms).
+    assert!(!should_refresh_for_event_with_filter(
+        &root,
+        &event(
+            EventKind::Create(CreateKind::File),
+            vec![root.join("target/debug/foo.o")]
+        ),
+        true,
+        &filter
+    ));
+    assert!(!should_refresh_for_event_with_filter(
+        &root,
+        &event(
+            EventKind::Modify(ModifyKind::Data(DataChange::Content)),
+            vec![root.join("target/debug/.gitignore")]
+        ),
+        true,
+        &filter
+    ));
+
+    // Direct events on the root-level ignored directory itself still refresh immediately.
+    assert!(should_refresh_for_event_with_filter(
+        &root,
+        &event(
+            EventKind::Create(CreateKind::Folder),
+            vec![root.join("target")]
+        ),
+        true,
+        &filter
+    ));
+    assert!(should_refresh_for_event_with_filter(
+        &root,
+        &event(
+            EventKind::Remove(RemoveKind::Folder),
+            vec![root.join("target")]
+        ),
+        true,
+        &filter
+    ));
+
+    // Root .gitignore edits still trigger refresh.
+    assert!(should_refresh_for_event_with_filter(
+        &root,
+        &event(
+            EventKind::Modify(ModifyKind::Data(DataChange::Content)),
+            vec![root.join(".gitignore")]
+        ),
+        false,
+        &filter
+    ));
+
+    // Once the user expands target/, external changes inside it auto-refresh again.
+    filter
+        .expanded_ignored_dir_keys
+        .insert(path_identity_key(&root.join("target")));
+    assert!(should_refresh_for_event_with_filter(
+        &root,
+        &event(
+            EventKind::Create(CreateKind::File),
+            vec![root.join("target/debug/foo.o")]
+        ),
+        true,
+        &filter
+    ));
+}
+
+#[gpui::test]
+fn set_root_returns_immediately_without_blocking_on_large_ignored_tree(cx: &mut TestAppContext) {
+    init_test_app(cx);
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path().to_path_buf();
+    fs::write(root.join(".gitignore"), "target/\n").expect("gitignore");
+    fs::write(root.join("README.md"), "# demo").expect("readme");
+    for bucket in 0..15 {
+        let dir = root.join("target").join(format!("bucket_{bucket}"));
+        fs::create_dir_all(&dir).expect("target bucket");
+        for idx in 0..100 {
+            fs::write(dir.join(format!("artifact_{idx}.bin")), "x").expect("artifact");
+        }
+    }
+
+    let start = Instant::now();
+    let (sidebar, vcx) = cx.add_window_view(|_window, cx| {
+        let mut view = WorkspaceSidebarView::new(cx);
+        view.set_root(root.clone(), cx);
+        view
+    });
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(200),
+        "set_root must return immediately without synchronously crawling ignored trees; took {elapsed:?}"
+    );
+    assert!(wait_until_label(vcx, &sidebar, "README.md", true));
+
+    // After async watcher attaches, external root-level creation must still trigger refresh.
+    fs::write(root.join("after_open.md"), "ok").expect("create after open");
+    assert!(
+        wait_until_label(vcx, &sidebar, "after_open.md", true),
+        "async NoCache watcher must still catch external root file creation"
+    );
+}

@@ -172,6 +172,7 @@ impl Workbench {
             include_glob: String::new(),
             exclude_glob: String::new(),
         };
+        let origin_root = root.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
@@ -185,8 +186,16 @@ impl Workbench {
                 })
                 .await;
             let _ = this.update_in(cx, |wb, window, cx| {
+                let root_matches =
+                    wb.workspace_slot
+                        .workspace_root()
+                        .as_deref()
+                        .is_some_and(|current| {
+                            crate::workspace::tree::path_identity_eq(current, &origin_root)
+                        });
                 if wb.symbol_navigation.generation != generation
                     || completion_cancel.load(Ordering::Acquire)
+                    || !root_matches
                 {
                     return;
                 }

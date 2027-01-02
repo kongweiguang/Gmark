@@ -21,7 +21,6 @@ use futures::future::{Either, select};
 use gmark_document::LoadingPolicy;
 use gmark_plugin_media::OpenFailureKind;
 use gmark_session::OpenRouteOutcome;
-use gmark_workbench::NoticeLevel;
 
 use crate::composition::DesktopComposition;
 
@@ -130,7 +129,7 @@ pub(crate) fn open_folder_in_new_window(cx: &mut App, folder: &Path) -> anyhow::
     open_folder_in_new_window_with_files(cx, folder, &[])
 }
 
-/// Open a new `Workbench` window with the specified directory mounted, mounting initial file tabs in the same window as needed.
+/// Open a new `Workbench` window with the specified directory mounted, resolving initial files (including root `README.md`) off the UI thread.
 pub(crate) fn open_folder_in_new_window_with_files(
     cx: &mut App,
     folder: &Path,
@@ -140,26 +139,13 @@ pub(crate) fn open_folder_in_new_window_with_files(
     let loading = default_loading_policy();
     let title = folder_window_title(folder);
     let options = window_options_for(cx, title, None);
-    let initial_files = resolve_folder_initial_files(folder, explicit_files);
-    let has_initial_files = !initial_files.is_empty();
 
-    let handle =
-        composition.open_workbench_window(cx, options, loading, move |wb, window, cx| {
-            if !has_initial_files && let Err(error) = wb.open_new_untitled_tab(None, window, cx) {
-                eprintln!("failed to open initial untitled tab for workspace window: {error:#}");
-                let open_failed = cx
-                    .global::<I18nManager>()
-                    .strings()
-                    .open_failed_title
-                    .clone();
-                wb.show_notice(NoticeLevel::Error, format!("{open_failed}: {error}"), cx);
-            }
-        })?;
+    let handle = composition.open_workbench_window(cx, options, loading, |_wb, _window, _cx| {})?;
 
     let folder_root = folder.to_path_buf();
     if let Some(slots) = DesktopComposition::window_slots(handle.window_id(), cx) {
         let _ = slots.workspace_sidebar.update(cx, |sidebar, cx| {
-            sidebar.set_root(folder_root, cx);
+            sidebar.set_root(folder_root.clone(), cx);
             sidebar.set_open(true, cx);
         });
     }
@@ -168,30 +154,30 @@ pub(crate) fn open_folder_in_new_window_with_files(
         cx.notify();
     });
 
-    if initial_files.is_empty() {
-        return Ok(());
-    }
-
-    spawn_folder_initial_files(cx, handle, initial_files, loading);
+    spawn_folder_initial_files(cx, handle, folder_root, explicit_files.to_vec(), loading);
     Ok(())
 }
 
-/// In the background prepare the initial file set of the directory window through the unique `OpenRouter`, then mount them all at once on the UI thread into the same workspace window.
+/// Resolves and prepares the initial file set of the directory window in the background through the unique `OpenRouter`,
+/// keeping `fs::read_dir` README probing completely off the UI thread.
 fn spawn_folder_initial_files(
     cx: &mut App,
     handle: WindowHandle<Workbench>,
-    initial_files: Vec<PathBuf>,
+    folder_root: PathBuf,
+    explicit_files: Vec<PathBuf>,
     loading: LoadingPolicy,
 ) {
     let composition = DesktopComposition::ensure(cx);
     let router = composition.open_router();
     let cancellation = OpenCancellation::default();
     cx.spawn(async move |cx| {
-        let worker_files = initial_files.clone();
+        let worker_folder = folder_root.clone();
+        let worker_explicit = explicit_files.clone();
         let worker_cancellation = cancellation.clone();
         let operation = cx.background_spawn(async move {
-            let mut prepared = Vec::with_capacity(worker_files.len());
-            for path in worker_files {
+            let resolved_files = resolve_folder_initial_files(&worker_folder, &worker_explicit);
+            let mut prepared = Vec::with_capacity(resolved_files.len());
+            for path in resolved_files {
                 let item = prepare_file_open(
                     Arc::clone(&router),
                     path,
@@ -244,7 +230,7 @@ fn spawn_folder_initial_files(
                         }
                     }
                     Err(error) => {
-                        let first_path = initial_files.first().cloned().unwrap_or_default();
+                        let first_path = explicit_files.first().cloned().unwrap_or(folder_root);
                         let reason = error.to_string();
                         let ext = first_path
                             .extension()

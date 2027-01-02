@@ -24,8 +24,8 @@ use gmark_workbench::chrome::{
 };
 use gmark_workbench::workspace::{
     OutlineJumpHandler, OutlineSidebarState, OutlineToggleHandler, WorkspacePathOpen,
-    WorkspaceSidebarTab, WorkspaceSidebarView, WorkspaceTrashPort, WorkspaceTreeKind,
-    WorkspaceTreeNode, dispatch_outline_jump, render_document_sidebar_panel,
+    WorkspaceSidebarTab, WorkspaceSidebarView, WorkspaceTrashPort, dispatch_outline_jump,
+    render_document_sidebar_panel,
 };
 use gmark_workbench::{ChromeSnapshot, NoticeLevel, TransientOverlayState, Workbench};
 use gpui::{
@@ -254,7 +254,7 @@ pub(super) fn sync_active_file_path_to_sidebar(
     });
 }
 
-/// 从当前工作区文件树采集 QuickOpen 候选文件，并补充格式标识以便展示。
+/// Collects QuickOpen candidates directly from `view.all_files()` so `.gitignore`d files stay excluded and lazy-loaded non-ignored files appear immediately.
 pub(super) fn collect_quick_open_candidates(
     sidebar: &WeakEntity<WorkspaceSidebarView>,
     formats: &FormatRegistry,
@@ -265,34 +265,16 @@ pub(super) fn collect_quick_open_candidates(
     };
     let view = sidebar.read(cx);
     let root = view.workspace_root();
-    let Some(tree) = view.file_tree() else {
-        return Vec::new();
-    };
-    let mut candidates = Vec::new();
-    collect_tree_files(tree, root.as_deref(), formats, &mut candidates);
-    candidates
-}
-
-fn collect_tree_files(
-    node: &WorkspaceTreeNode,
-    root: Option<&Path>,
-    formats: &FormatRegistry,
-    out: &mut Vec<QuickOpenCandidate>,
-) {
-    match &node.kind {
-        WorkspaceTreeKind::File(path) => {
-            let mut candidate = QuickOpenCandidate::from_path(path.clone(), root);
+    view.all_files()
+        .iter()
+        .map(|path| {
+            let mut candidate = QuickOpenCandidate::from_path(path.clone(), root.as_deref());
             candidate.format_id = formats
                 .resolve_by_path(path)
                 .map(|descriptor| descriptor.id.clone());
-            out.push(candidate);
-        }
-        WorkspaceTreeKind::Directory(_) => {
-            for child in &node.children {
-                collect_tree_files(child, root, formats, out);
-            }
-        }
-    }
+            candidate
+        })
+        .collect()
 }
 
 /// 构造 `MenuBarView` 与 `CommandPaletteView` 共享的窗口级壳层动作回调。

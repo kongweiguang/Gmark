@@ -18,14 +18,15 @@ use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 
 use super::super::gitignore::GitIgnoreStack;
 use super::super::paths::{
-    path_identity_eq, path_identity_is_within, strip_windows_verbatim_prefix,
-    workspace_entry_is_hidden,
+    is_symlink_or_junction, path_identity_eq, path_identity_is_within,
+    strip_windows_verbatim_prefix, workspace_entry_is_hidden,
 };
 use super::{
     WORKSPACE_SCAN_MAX_DEPTH, WORKSPACE_SCAN_MAX_ENTRIES, WorkspaceTreeNode,
@@ -95,6 +96,109 @@ pub fn scan_workspace(
     options: &WorkspaceScanOptions,
     cancelled: &AtomicBool,
 ) -> Result<WorkspaceScanResult> {
+    scan_workspace_with_gitignore(path, options, cancelled).map(|(result, _)| result)
+}
+
+/// Scans ONLY the direct children of the workspace root with a single `read_dir` syscall so the sidebar can paint immediately on folder open.
+///
+/// Child directories are left as lazily expandable (`children_loaded = false`, `has_children = true`) with zero per-subdirectory peeks,
+/// while still evaluating the root `.gitignore` stack (which is returned for the workspace watcher).
+pub fn scan_workspace_root_preview(
+    path: &Path,
+    options: &WorkspaceScanOptions,
+    cancelled: &AtomicBool,
+) -> Result<(WorkspaceScanResult, Arc<GitIgnoreStack>)> {
+    if cancelled.load(Ordering::Acquire) {
+        bail!("workspace scan cancelled");
+    }
+    let canonical_root = fs::canonicalize(path)
+        .with_context(|| format!("failed to resolve workspace root '{}'", path.display()))?;
+    let root_path = strip_windows_verbatim_prefix(&canonical_root);
+    if !root_path.is_dir() {
+        bail!(
+            "workspace root is not a directory: '{}'",
+            root_path.display()
+        );
+    }
+
+    let mut gitignore = GitIgnoreStack::new(&root_path);
+    gitignore.push_dir(&root_path);
+    let max_inspected = options.max_entries.saturating_mul(8).max(16_384);
+    let mut inspected_entries = 0usize;
+    let mut dir_ctx = DirScanCtx {
+        show_hidden_files: options.show_hidden_files,
+        cancelled,
+        inspected_entries: &mut inspected_entries,
+        max_inspected,
+    };
+    let batch = match read_direct_entries(
+        &mut dir_ctx,
+        &root_path,
+        true,
+        "workspace root",
+        false,
+        options.max_entries,
+        &gitignore,
+    )? {
+        DirectReadOutcome::Loaded(batch) => batch,
+        DirectReadOutcome::SkippedNotFound => {
+            bail!("workspace root no longer exists: '{}'", root_path.display());
+        }
+        DirectReadOutcome::Unreadable => {
+            bail!("failed to read workspace root '{}'", root_path.display());
+        }
+    };
+
+    let mut entries = batch.entries;
+    sort_scan_entries(&mut entries);
+    let truncated = batch.limit_exceeded || batch.had_io_error;
+    let mut truncated_dirs = Vec::new();
+    if truncated {
+        push_unique_dir(&mut truncated_dirs, &root_path);
+    }
+
+    let mut root_node = make_dir_node(&root_path);
+    root_node.children.reserve(entries.len());
+    let mut all_files = Vec::new();
+    for entry in entries {
+        if entry.is_dir {
+            let mut child = make_dir_node(&entry.path);
+            child.ignored = entry.ignored;
+            // Optimistically mark expandable with zero extra `read_dir` syscalls; Stage 2 fills exact state.
+            child.children_loaded = false;
+            child.has_children = true;
+            root_node.children.push(child);
+        } else if entry.is_file {
+            let mut child = make_file_node(&entry.path);
+            child.ignored = entry.ignored;
+            if !entry.ignored || !options.exclude_gitignored_from_file_index {
+                all_files.push(entry.path);
+            }
+            root_node.children.push(child);
+        }
+    }
+    root_node.children_loaded = true;
+    root_node.has_children = !root_node.children.is_empty();
+    sort_all_files(&root_path, &mut all_files);
+
+    Ok((
+        WorkspaceScanResult {
+            root: root_path,
+            tree: root_node,
+            all_files,
+            truncated,
+            truncated_dirs,
+        },
+        Arc::new(gitignore),
+    ))
+}
+
+/// Runs the bounded breadth-first workspace scan and also returns the compiled root `.gitignore` stack for watcher filtering.
+pub(crate) fn scan_workspace_with_gitignore(
+    path: &Path,
+    options: &WorkspaceScanOptions,
+    cancelled: &AtomicBool,
+) -> Result<(WorkspaceScanResult, Arc<GitIgnoreStack>)> {
     if cancelled.load(Ordering::Acquire) {
         bail!("workspace scan cancelled");
     }
@@ -116,6 +220,7 @@ pub fn scan_workspace(
     let mut all_files = Vec::new();
     let mut truncated = false;
     let mut truncated_dirs: Vec<PathBuf> = Vec::new();
+    let mut root_gitignore: Option<Arc<GitIgnoreStack>> = None;
     let max_inspected = options.max_entries.saturating_mul(8).max(16_384);
     let mut inspected_entries = 0usize;
 
@@ -190,11 +295,15 @@ pub fn scan_workspace(
 
         let mut gitignore = task.gitignore;
         gitignore.push_dir(&task.dir_path);
+        if task.depth == 0 {
+            root_gitignore = Some(Arc::new(gitignore.clone()));
+        }
 
         let batch = match read_direct_entries(
             &mut dir_ctx,
             &task.dir_path,
             task.depth == 0,
+            "workspace root",
             task.parent_ignored,
             remaining,
             &gitignore,
@@ -331,21 +440,34 @@ pub fn scan_workspace(
     if pinned_inserted > 0 {
         sort_workspace_tree(&mut root_node);
     }
+    sort_all_files(&root_path, &mut all_files);
+    let root_gitignore = root_gitignore.unwrap_or_else(|| {
+        let mut stack = GitIgnoreStack::new(&root_path);
+        stack.push_dir(&root_path);
+        Arc::new(stack)
+    });
+
+    Ok((
+        WorkspaceScanResult {
+            root: root_path,
+            tree: root_node,
+            all_files,
+            truncated,
+            truncated_dirs,
+        },
+        root_gitignore,
+    ))
+}
+
+/// Sorts indexed workspace files by case-insensitive relative display path with exact-case tiebreak.
+fn sort_all_files(root_path: &Path, all_files: &mut [PathBuf]) {
     all_files.sort_by(|left, right| {
-        let l = relative_display(&root_path, left);
-        let r = relative_display(&root_path, right);
+        let l = relative_display(root_path, left);
+        let r = relative_display(root_path, right);
         l.to_lowercase()
             .cmp(&r.to_lowercase())
             .then_with(|| l.cmp(&r))
     });
-
-    Ok(WorkspaceScanResult {
-        root: root_path,
-        tree: root_node,
-        all_files,
-        truncated,
-        truncated_dirs,
-    })
 }
 
 /// Deduplicates a directory path by path identity before recording it in the truncated directory list.
@@ -368,6 +490,11 @@ pub fn scan_single_directory_children(
 ) -> Result<(Vec<WorkspaceTreeNode>, bool)> {
     if cancelled.load(Ordering::Acquire) {
         bail!("workspace scan cancelled");
+    }
+    let dir_meta = fs::symlink_metadata(dir)
+        .with_context(|| format!("failed to inspect directory '{}'", dir.display()))?;
+    if is_symlink_or_junction(&dir_meta) {
+        bail!("refusing to traverse symlink directory '{}'", dir.display());
     }
     let canonical_root = fs::canonicalize(root)
         .with_context(|| format!("failed to resolve workspace root '{}'", root.display()))?;
@@ -412,6 +539,7 @@ pub fn scan_single_directory_children(
         &mut dir_ctx,
         &dir_path,
         true,
+        "directory",
         parent_ignored,
         options.max_entries,
         &gitignore,
@@ -492,6 +620,7 @@ fn read_direct_entries(
     ctx: &mut DirScanCtx<'_>,
     dir: &Path,
     fail_on_read_error: bool,
+    error_label: &str,
     parent_ignored: bool,
     max_entries: usize,
     gitignore: &GitIgnoreStack,
@@ -500,7 +629,7 @@ fn read_direct_entries(
         Ok(entries) => entries,
         Err(error) if fail_on_read_error => {
             return Err(error)
-                .with_context(|| format!("failed to read workspace root '{}'", dir.display()));
+                .with_context(|| format!("failed to read {error_label} '{}'", dir.display()));
         }
         Err(error) if error.kind() == ErrorKind::NotFound => {
             return Ok(DirectReadOutcome::SkippedNotFound);

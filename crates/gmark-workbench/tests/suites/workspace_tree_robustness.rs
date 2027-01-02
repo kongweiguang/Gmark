@@ -16,6 +16,9 @@ use gmark_workbench::workspace::{
     scan_workspace, stable_node_hash,
     tree::{strip_workspace_prefix, workspace_path_is_git_metadata_dir},
 };
+
+#[path = "workspace_tree_robustness/progressive_scan.rs"]
+mod progressive_scan;
 use gpui::{TestAppContext, px, size};
 use tempfile::TempDir;
 
