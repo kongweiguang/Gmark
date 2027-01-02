@@ -15,6 +15,7 @@ use crate::workbench::Workbench;
 
 use super::paths::path_identity_eq;
 use super::routing::WorkspaceAction;
+use super::tree::paths_match;
 
 /// Structured parameters for falling back to an `OPEN_FAILURE` tab or status-bar notice when opening fails.
 pub(super) struct FailureFallbackArgs {
@@ -122,7 +123,7 @@ pub(super) fn find_existing_tab_normalized(
             if entry
                 .item
                 .file_path(cx)
-                .is_some_and(|open_path| path_identity_eq(&open_path, normalized))
+                .is_some_and(|open_path| tab_path_matches_normalized(&open_path, normalized))
             {
                 return Some((primary_pane, entry.tab_id));
             }
@@ -132,10 +133,31 @@ pub(super) fn find_existing_tab_normalized(
         if entry
             .item
             .file_path(cx)
-            .is_some_and(|open_path| path_identity_eq(&open_path, normalized))
+            .is_some_and(|open_path| tab_path_matches_normalized(&open_path, normalized))
         {
             return Some((pane_id, entry.tab_id));
         }
     }
     None
+}
+
+/// Fast zero-I/O identity check with a leaf-name-gated canonical fallback so drive-relative
+/// paths (e.g. `/tmp/recovered.pdf` vs `D:\tmp\recovered.pdf`), 8.3 short names, and symlinked
+/// parents still match existing tabs without paying `fs::canonicalize` for unrelated tabs.
+fn tab_path_matches_normalized(open_path: &Path, normalized: &Path) -> bool {
+    if path_identity_eq(open_path, normalized) {
+        return true;
+    }
+    let same_leaf = match (open_path.file_name(), normalized.file_name()) {
+        (Some(a), Some(b)) => {
+            if cfg!(windows) {
+                a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+            } else {
+                a == b
+            }
+        }
+        (None, None) => true,
+        _ => false,
+    };
+    same_leaf && paths_match(open_path, normalized)
 }
