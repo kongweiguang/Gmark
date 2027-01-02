@@ -11,7 +11,7 @@ use anyhow::{Context as _, Result, bail};
 use gmark_document::{SourceAffinity, SourceAnchor, SourceSelection};
 use serde::{Deserialize, Serialize};
 
-use crate::{AppDirs, persistence::atomic_write_private, workspace_codec};
+use crate::{AppDirs, atomic_write_private, workspace_codec};
 
 /// Workspace registry version written currently.
 pub const WORKSPACE_SESSION_VERSION: u32 = workspace_codec::CURRENT_REGISTRY_VERSION;

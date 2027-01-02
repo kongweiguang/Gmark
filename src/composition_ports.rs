@@ -37,14 +37,19 @@ use crate::preferences::EditorSettings;
 use crate::updater::UpdateCoordinator;
 use gmark_updater::transport::CheckOrigin;
 
-/// 接入原生 `trash` crate 的工作区回收站端口；由侧栏后台任务调用以保持窗口响应。
+/// Workspace recycle-bin port backed by `kong-desktop-platform` (`trash2` + dynamic-buffer prechecks).
 pub(super) struct SystemTrashPort;
 
 impl WorkspaceTrashPort for SystemTrashPort {
     fn move_to_trash(&self, path: &Path) -> Result<()> {
-        trash::delete(path).map_err(|error| {
-            anyhow::anyhow!("failed to move '{}' to trash: {error}", path.display())
-        })
+        match kong_desktop_platform::move_to_recycle_bin(path) {
+            kong_desktop_platform::RecycleOutcome::MovedToTrash => Ok(()),
+            kong_desktop_platform::RecycleOutcome::Unavailable { reason }
+            | kong_desktop_platform::RecycleOutcome::Failed { reason } => Err(anyhow::anyhow!(
+                "failed to move '{}' to trash: {reason}",
+                path.display()
+            )),
+        }
     }
 }
 

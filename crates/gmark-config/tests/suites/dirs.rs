@@ -3,7 +3,6 @@
 use std::fs;
 
 use anyhow::Result;
-use directories::BaseDirs;
 use gmark_config::{
     AppDirs, WorkspaceSessionStore, load_or_create_installation_id_with_dirs,
     read_recent_files_with_dirs,
@@ -68,8 +67,11 @@ fn ui_check_override_rejects_empty_and_relative_paths() {
 #[test]
 fn system_constructor_uses_dot_gmark_under_the_user_home() -> Result<()> {
     let dirs = AppDirs::from_system_with_override(None)?;
-    let base = BaseDirs::new().ok_or_else(|| anyhow::anyhow!("home directory unavailable"))?;
-    let expected = base.home_dir().join(".gmark");
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| anyhow::anyhow!("home directory unavailable"))?;
+    let expected = home.join(".gmark");
     assert_eq!(dirs.config_root(), expected.join("config"));
     assert_eq!(dirs.state_root(), expected.join("state"));
     assert_eq!(dirs.cache_root(), expected.join("cache"));

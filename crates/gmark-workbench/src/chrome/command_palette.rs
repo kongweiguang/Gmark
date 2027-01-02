@@ -32,6 +32,8 @@ use crate::overlay::{CommandPaletteOverlay, TransientOverlayState};
 use crate::pane_tree::PaneSplitDirection;
 use crate::workbench::Workbench;
 
+pub use kong_gpui_workbench::{highlight_runs, normalize_palette_query};
+
 pub use crate::chrome::command_palette_render::{
     CommandPaletteSurfaceStyle, command_palette_surface_style,
 };

@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 
 use anyhow::{Context as _, Result, bail};
 
-use crate::{AppDirs, persistence::atomic_write_private};
+use crate::{AppDirs, atomic_write_private};
 
 /// Maximum number of paths kept in the history file.
 pub const RECENT_FILES_LIMIT: usize = 20;

@@ -14,12 +14,12 @@ pub use gmark_plugin_sdk::{PaneId, PaneSplitDirection, SplitAxis, TabId};
 
 /// The maximum number of leaf panes allowed per window.
 pub const MAX_PANES: usize = 8;
-/// The default proportion of the first subtree when creating a new split.
-pub const DEFAULT_SPLIT_RATIO: f32 = 0.5;
-/// The lower limit of the splitting ratio (consistent with the normalized range defined in `WorkspaceSessionPaneNode` v10).
-pub const MIN_SPLIT_RATIO: f32 = 0.1;
-/// The upper limit for the split ratio is consistent with the normalized range specified in `WorkspaceSessionPaneNode` v10.
-pub const MAX_SPLIT_RATIO: f32 = 0.9;
+/// The default proportion of the first subtree when creating a new split (shared with `kong-gpui-workbench`).
+pub const DEFAULT_SPLIT_RATIO: f32 = kong_gpui_workbench::SPLIT_DEFAULT_RATIO;
+/// The lower limit of the splitting ratio (consistent with `WorkspaceSessionPaneNode` v10 and `kong-gpui-workbench`).
+pub const MIN_SPLIT_RATIO: f32 = kong_gpui_workbench::SPLIT_MIN_RATIO;
+/// The upper limit for the split ratio (consistent with `WorkspaceSessionPaneNode` v10 and `kong-gpui-workbench`).
+pub const MAX_SPLIT_RATIO: f32 = kong_gpui_workbench::SPLIT_MAX_RATIO;
 /// The incremental value used for adjusting the split ratio of the regular keyboard.
 pub const RATIO_KEYBOARD_DELTA: f32 = 0.02;
 /// Shift accelerates the incremental adjustment of the keyboard's split ratio.

@@ -21,6 +21,8 @@ gmark-document = { path = "../gmark-document" }
 gmark-source-tools = { path = "../gmark-source-tools", default-features = false }
 gmark-ui = { path = "../gmark-ui", default-features = false }
 gpui = { workspace = true }
+kong-ext-core.workspace = true
+kong-gpui-workbench = { workspace = true, features = ["split-pane"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

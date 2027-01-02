@@ -2,6 +2,8 @@
 
 //! Update the overlay's pure view state model, action enumeration, and localized display text construction.
 
+use kong_gpui_workbench::{compute_progress_fraction, format_bytes};
+
 use gmark_ui::i18n::I18nStrings;
 use gpui::SharedString;
 
@@ -456,21 +458,5 @@ pub(super) fn build_presentation(
 }
 
 fn compute_fraction(downloaded: u64, total: u64) -> f32 {
-    if total == 0 {
-        0.0
-    } else {
-        (downloaded as f32 / total as f32).clamp(0.0, 1.0)
-    }
-}
-
-fn format_bytes(bytes: u64) -> String {
-    const MIB: f64 = 1024.0 * 1024.0;
-    const KIB: f64 = 1024.0;
-    if bytes >= 1024 * 1024 {
-        format!("{:.1} MiB", bytes as f64 / MIB)
-    } else if bytes >= 1024 {
-        format!("{:.1} KiB", bytes as f64 / KIB)
-    } else {
-        format!("{bytes} B")
-    }
+    compute_progress_fraction(downloaded, Some(total))
 }

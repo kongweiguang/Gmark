@@ -4,6 +4,11 @@
 
 use std::time::{Duration, Instant};
 
+pub use kong_gpui_theme::{
+    DATA_ENTRANCE_OPACITY, OpacityTransition, TargetDataEntrance, UI_TRANSITION_DURATION,
+    motion_allowed,
+};
+
 /// Stable motion durations for low-frequency workbench feedback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MotionTokens {

@@ -76,12 +76,7 @@ fn write_update_acknowledgement_inner(
         transaction.external,
         expected_target,
     )?;
-    if transaction.external && !matches!(plan, ActiveAcknowledgementPlan::V2 { .. }) {
-        return Err(
-            "update acknowledgement outside the active cache root requires protocol v2".to_owned(),
-        );
-    }
-    if matches!(plan, ActiveAcknowledgementPlan::V2 { .. }) && capability.is_none() {
+    if capability.is_none() {
         return Err("update protocol v2 requires an acknowledgement capability".to_owned());
     }
     if let Some(capability) = capability.as_deref() {
@@ -211,17 +206,14 @@ fn acknowledgement_transaction_dir(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ActiveAcknowledgementPlan {
-    V1,
     V2 { transaction_id: Uuid },
 }
 
 impl ActiveAcknowledgementPlan {
-    // Rationale: provide protocol transaction identifiers centrally to capability validation, avoiding callers duplicating v1/v2 branching.
+    // Rationale: expose the v2 transaction identifier uniformly to capability validation.
     fn transaction_id(self) -> Option<Uuid> {
-        match self {
-            Self::V1 => None,
-            Self::V2 { transaction_id } => Some(transaction_id),
-        }
+        let Self::V2 { transaction_id } = self;
+        Some(transaction_id)
     }
 }
 
@@ -265,12 +257,7 @@ fn validate_active_acknowledgement_plan(
         if external {
             validate_external_v2_plan(&plan, plan_path, transaction_dir, current_version)?;
         } else {
-            gmark_updater::validate_apply_plan_v2_at_path(
-                &plan,
-                plan_path,
-                &gmark_updater::Platform::current(),
-            )
-            .map_err(|error| {
+            gmark_updater::validate_apply_plan_v2_at_path(&plan, plan_path).map_err(|error| {
                 format!("failed to validate update acknowledgement plan v2: {error}")
             })?;
         }
@@ -294,10 +281,10 @@ fn validate_active_acknowledgement_plan(
         let plan_transaction = plan
             .transaction_dir()
             .and_then(|path| fs::canonicalize(path).ok());
-        if plan.target_version != current_version
+        if plan.target_version() != current_version
             || plan_transaction.as_deref() != Some(transaction_dir)
             || !plan_path_in_transaction(
-                &plan.acknowledgement_path,
+                plan.acknowledgement_path(),
                 transaction_dir,
                 ACKNOWLEDGEMENT_FILE_NAME,
             )
@@ -309,30 +296,12 @@ fn validate_active_acknowledgement_plan(
         if external {
             validate_external_v2_install_binding(&plan, expected_target)?;
         }
-        return Ok(ActiveAcknowledgementPlan::V2 {
-            transaction_id: plan.transaction_id,
-        });
+        let transaction_id = Uuid::parse_str(plan.transaction_id())
+            .map_err(|_| "update acknowledgement plan v2 has an invalid transaction id".to_owned())?;
+        return Ok(ActiveAcknowledgementPlan::V2 { transaction_id });
     }
 
-    let plan = gmark_updater::read_apply_plan(plan_path)
-        .map_err(|error| format!("failed to read update acknowledgement plan: {error}"))?;
-    if plan.target_version != current_version
-        || !plan_path_in_transaction(&plan.artifact_path, transaction_dir, "artifact.ready")
-        || !plan_path_in_transaction(
-            &plan.signed_envelope_path,
-            transaction_dir,
-            "manifest.envelope.json",
-        )
-        || !plan_path_in_transaction(
-            &plan.acknowledgement_path,
-            transaction_dir,
-            ACKNOWLEDGEMENT_FILE_NAME,
-        )
-        || !plan_path_in_transaction(&plan.cancellation_path, transaction_dir, "cancel-install")
-    {
-        return Err("update acknowledgement is not bound to the active transaction".to_owned());
-    }
-    Ok(ActiveAcknowledgementPlan::V1)
+    Err("legacy apply plan v1 is no longer supported; update helper requires protocol v2".to_owned())
 }
 
 // Rationale: when the external update directory is outside the default cache root, the plan must bind to the currently running installation, avoiding acceptance of cross-installation acknowledgements.
@@ -361,7 +330,7 @@ pub(crate) fn validate_external_v2_install_binding_against(
     let expected_install_root =
         canonical_real_path(current_install_root, "current installation root")?;
     let plan_install_root =
-        canonical_real_path(&plan.expected_install_root, "update plan installation root")?;
+        canonical_real_path(plan.expected_install_root(), "update plan installation root")?;
     if plan_install_root != expected_install_root {
         return Err(
             "update acknowledgement plan is not bound to the current installation root".to_owned(),
@@ -369,7 +338,7 @@ pub(crate) fn validate_external_v2_install_binding_against(
     }
 
     let current_target = canonical_real_path(current_target_path, "current update target")?;
-    let plan_target = canonical_real_path(&plan.target_path, "update plan target")?;
+    let plan_target = canonical_real_path(plan.target_path(), "update plan target")?;
     if plan_target != current_target {
         return Err(
             "update acknowledgement plan is not bound to the current running program".to_owned(),
@@ -383,7 +352,7 @@ pub(crate) fn validate_external_v2_install_binding_against(
     } else {
         current_target_path.to_path_buf()
     };
-    let plan_relaunch = canonical_real_path(&plan.relaunch_path, "update plan relaunch path")?;
+    let plan_relaunch = canonical_real_path(plan.relaunch_path(), "update plan relaunch path")?;
     let expected_relaunch = canonical_real_path(&expected_relaunch, "current relaunch path")?;
     if plan_relaunch != expected_relaunch {
         return Err(
@@ -400,26 +369,28 @@ fn validate_external_v2_plan(
     transaction_dir: &Path,
     current_version: &str,
 ) -> Result<(), String> {
-    if plan.schema_version != gmark_updater::ApplyPlanV2::SCHEMA_VERSION {
+    if plan.schema_version() != gmark_updater::ApplyPlanV2::SCHEMA_VERSION {
         return Err("update acknowledgement plan v2 has an unsupported schema".to_owned());
     }
-    if plan.transaction_id.is_nil() {
+    let parsed_tx_id = Uuid::parse_str(plan.transaction_id())
+        .map_err(|_| "update acknowledgement plan v2 has an invalid transaction id".to_owned())?;
+    if parsed_tx_id.is_nil() {
         return Err("update acknowledgement plan v2 has an invalid transaction id".to_owned());
     }
     for (label, path) in [
-        ("artifact", &plan.artifact_path),
-        ("signed envelope", &plan.signed_envelope_path),
-        ("expected install root", &plan.expected_install_root),
-        ("target", &plan.target_path),
-        ("backup", &plan.backup_path),
-        ("relaunch", &plan.relaunch_path),
-        ("acknowledgement", &plan.acknowledgement_path),
-        ("cancellation", &plan.cancellation_path),
-        ("result", &plan.result_path),
-        ("helper log", &plan.helper_log_path),
-        ("lifetime lock", &plan.lifetime_lock_path),
-        ("progress", &plan.progress_path),
-        ("installer log", &plan.installer_log_path),
+        ("artifact", plan.artifact_path()),
+        ("signed envelope", plan.signed_envelope_path()),
+        ("expected install root", plan.expected_install_root()),
+        ("target", plan.target_path()),
+        ("backup", plan.backup_path()),
+        ("relaunch", plan.relaunch_path()),
+        ("acknowledgement", plan.acknowledgement_path()),
+        ("cancellation", plan.cancellation_path()),
+        ("result", plan.result_path()),
+        ("helper log", plan.helper_log_path()),
+        ("lifetime lock", plan.lifetime_lock_path()),
+        ("progress", plan.progress_path()),
+        ("installer log", plan.installer_log_path()),
     ] {
         validate_clean_plan_path(path, label)?;
         validate_no_link_components(path, label)?;
@@ -442,7 +413,7 @@ fn validate_external_v2_plan(
             "update acknowledgement plan v2 is outside the requested transaction".to_owned(),
         );
     }
-    let expected_transaction_name = plan.transaction_id.hyphenated().to_string();
+    let expected_transaction_name = parsed_tx_id.hyphenated().to_string();
     let transactions_dir = transaction_dir
         .parent()
         .ok_or_else(|| "update acknowledgement transaction has no transactions root".to_owned())?;
@@ -454,33 +425,33 @@ fn validate_external_v2_plan(
         || transactions_dir.file_name().and_then(|name| name.to_str())
             != Some(gmark_updater::ApplyPlanV2::TRANSACTIONS_DIR_NAME)
         || version_dir.file_name().and_then(|name| name.to_str())
-            != Some(format!("v{}", plan.target_version).as_str())
+            != Some(format!("v{}", plan.target_version()).as_str())
     {
         return Err("update acknowledgement plan v2 has an invalid transaction layout".to_owned());
     }
-    let current = semver::Version::parse(&plan.current_version).map_err(|error| {
+    let current = semver::Version::parse(plan.current_version()).map_err(|error| {
         format!("update acknowledgement plan v2 current version is invalid: {error}")
     })?;
-    let target = semver::Version::parse(&plan.target_version).map_err(|error| {
+    let target = semver::Version::parse(plan.target_version()).map_err(|error| {
         format!("update acknowledgement plan v2 target version is invalid: {error}")
     })?;
-    if target <= current || plan.target_version != current_version {
+    if target <= current || plan.target_version() != current_version {
         return Err(
             "update acknowledgement plan v2 target version does not match current".to_owned(),
         );
     }
-    if plan.artifact_size == 0 || plan.artifact_size > gmark_updater::MAX_ARTIFACT_BYTES {
+    if plan.artifact_size() == 0 || plan.artifact_size() > gmark_updater::MAX_ARTIFACT_BYTES {
         return Err("update acknowledgement plan v2 has invalid artifact bounds".to_owned());
     }
-    if plan.artifact_sha256.len() != 64
+    if plan.artifact_sha256().len() != 64
         || !plan
-            .artifact_sha256
+            .artifact_sha256()
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit())
     {
         return Err("update acknowledgement plan v2 has an invalid artifact digest".to_owned());
     }
-    let artifact_url = url::Url::parse(&plan.artifact_url).map_err(|error| {
+    let artifact_url = url::Url::parse(plan.artifact_url()).map_err(|error| {
         format!("update acknowledgement plan v2 artifact URL is invalid: {error}")
     })?;
     let official_artifact_url = artifact_url.scheme() == "https"
@@ -515,46 +486,46 @@ fn validate_external_v2_plan(
     } else {
         return Err("this platform cannot apply gmark updates".to_owned());
     };
-    if plan.artifact_format != expected_format {
+    if plan.artifact_format() != expected_format {
         return Err(
             "update acknowledgement plan v2 artifact format does not match platform".to_owned(),
         );
     }
     let fixed_paths = [
         (
-            &plan.artifact_path,
+            plan.artifact_path(),
             gmark_updater::ApplyPlanV2::ARTIFACT_FILE_NAME,
         ),
         (
-            &plan.signed_envelope_path,
+            plan.signed_envelope_path(),
             gmark_updater::ApplyPlanV2::SIGNED_ENVELOPE_FILE_NAME,
         ),
         (
-            &plan.acknowledgement_path,
+            plan.acknowledgement_path(),
             gmark_updater::ApplyPlanV2::ACKNOWLEDGEMENT_FILE_NAME,
         ),
         (
-            &plan.cancellation_path,
+            plan.cancellation_path(),
             gmark_updater::ApplyPlanV2::CANCELLATION_FILE_NAME,
         ),
         (
-            &plan.result_path,
+            plan.result_path(),
             gmark_updater::ApplyPlanV2::RESULT_FILE_NAME,
         ),
         (
-            &plan.helper_log_path,
+            plan.helper_log_path(),
             gmark_updater::ApplyPlanV2::HELPER_LOG_FILE_NAME,
         ),
         (
-            &plan.lifetime_lock_path,
+            plan.lifetime_lock_path(),
             gmark_updater::ApplyPlanV2::LIFETIME_LOCK_FILE_NAME,
         ),
         (
-            &plan.progress_path,
+            plan.progress_path(),
             gmark_updater::ApplyPlanV2::PROGRESS_FILE_NAME,
         ),
         (
-            &plan.installer_log_path,
+            plan.installer_log_path(),
             gmark_updater::ApplyPlanV2::INSTALLER_LOG_FILE_NAME,
         ),
     ];
@@ -565,10 +536,10 @@ fn validate_external_v2_plan(
         return Err("update acknowledgement plan v2 paths do not match fixed layout".to_owned());
     }
     if [
-        &plan.expected_install_root,
-        &plan.target_path,
-        &plan.backup_path,
-        &plan.relaunch_path,
+        plan.expected_install_root(),
+        plan.target_path(),
+        plan.backup_path(),
+        plan.relaunch_path(),
     ]
     .iter()
     .any(|path| path.starts_with(transaction_from_plan))
@@ -577,13 +548,13 @@ fn validate_external_v2_plan(
             "update acknowledgement plan v2 install paths escape the transaction".to_owned(),
         );
     }
-    let target_bound = plan.target_path == plan.expected_install_root
-        || plan.target_path.starts_with(&plan.expected_install_root);
-    let relaunch_bound = plan.relaunch_path == plan.expected_install_root
-        || plan.relaunch_path.starts_with(&plan.expected_install_root);
-    let backup_parent_matches = plan.backup_path.parent() == plan.expected_install_root.parent();
+    let target_bound = plan.target_path() == plan.expected_install_root()
+        || plan.target_path().starts_with(plan.expected_install_root());
+    let relaunch_bound = plan.relaunch_path() == plan.expected_install_root()
+        || plan.relaunch_path().starts_with(plan.expected_install_root());
+    let backup_parent_matches = plan.backup_path().parent() == plan.expected_install_root().parent();
     let backup_owned = plan
-        .backup_path
+        .backup_path()
         .file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.contains(&expected_transaction_name));

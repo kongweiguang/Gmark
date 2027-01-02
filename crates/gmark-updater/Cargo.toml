@@ -12,20 +12,22 @@ publish = false
 
 [features]
 updater-e2e = []
-transport = ["dep:gmark-config", "dep:reqwest"]
+transport = ["dep:gmark-config", "kong-updater/transport-blocking"]
 
 [lints]
 workspace = true
 
 [dependencies]
-base64.workspace = true
-ed25519-dalek.workspace = true
 gmark-config = { path = "../gmark-config", optional = true }
-reqwest = { workspace = true, optional = true }
+kong-core = { workspace = true }
+kong-updater = { workspace = true, features = ["archive"] }
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+ed25519-dalek.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
-url.workspace = true
-uuid.workspace = true

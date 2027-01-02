@@ -132,11 +132,11 @@ pub(crate) fn release_transaction_claim(transaction_dir: &Path) {
 #[cfg(test)]
 pub(crate) fn register_lifecycle_lock(plan: &gmark_updater::ApplyPlanV2) -> Result<(), String> {
     let parent = plan
-        .lifetime_lock_path
+        .lifetime_lock_path()
         .parent()
         .ok_or_else(|| "update lifetime lock path has no parent directory".to_owned())?;
     harden_transaction_directory(parent)?;
-    let path_metadata = match fs::symlink_metadata(&plan.lifetime_lock_path) {
+    let path_metadata = match fs::symlink_metadata(plan.lifetime_lock_path()) {
         Ok(metadata) => {
             if !is_real_regular_file(&metadata) {
                 return Err("update lifetime lock is not a regular file".to_owned());
@@ -150,14 +150,14 @@ pub(crate) fn register_lifecycle_lock(plan: &gmark_updater::ApplyPlanV2) -> Resu
         OpenOptions::new()
             .read(true)
             .write(true)
-            .open(&plan.lifetime_lock_path)
+            .open(plan.lifetime_lock_path())
             .map_err(|error| format!("failed to open update lifetime lock: {error}"))?
     } else {
         OpenOptions::new()
             .read(true)
             .write(true)
             .create_new(true)
-            .open(&plan.lifetime_lock_path)
+            .open(plan.lifetime_lock_path())
             .map_err(|error| format!("failed to create update lifetime lock: {error}"))?
     };
     match file.try_lock() {
@@ -165,7 +165,7 @@ pub(crate) fn register_lifecycle_lock(plan: &gmark_updater::ApplyPlanV2) -> Resu
             let mut locks = lifetime_locks()
                 .lock()
                 .map_err(|_| "update lifetime lock registry is poisoned".to_owned())?;
-            if locks.contains_key(&plan.transaction_id) {
+            if locks.contains_key(plan.transaction_id()) {
                 let _ = file.unlock();
                 return Err("update transaction lifetime lock is already registered".to_owned());
             }

@@ -4,12 +4,11 @@
 
 use std::{
     env,
-    fs::{self, DirBuilder, Metadata},
+    fs::{self, Metadata},
     path::{Component, Path, PathBuf},
 };
 
 use anyhow::{Context as _, Result, bail};
-use directories::BaseDirs;
 
 const APP_HOME_DIR: &str = ".gmark";
 
@@ -41,8 +40,14 @@ impl AppDirs {
             return Ok(Self::from_ui_check_root(root));
         }
 
-        let dirs = BaseDirs::new().context("failed to resolve the user home directory")?;
-        Ok(Self::from_app_root(dirs.home_dir().join(APP_HOME_DIR)))
+        let resolved = kong_core::AppDirs::resolve_with_override(APP_HOME_DIR, None)
+            .map_err(|error| anyhow::anyhow!("failed to resolve the user home directory: {error}"))?;
+        let app_root = resolved
+            .config_root()
+            .parent()
+            .context("resolved app directory has no parent")?
+            .to_path_buf();
+        Ok(Self::from_app_root(app_root))
     }
 
     /// Derives four isolated subdirectories from the acceptance root: `config`, `state`, `cache`, `runtime`.
@@ -338,49 +343,50 @@ fn validate_ui_check_root(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Ensures `path` and missing ancestors exist without following symlinks, and applies Unix `mode`
+/// only to directories newly created by this call so pre-existing user permissions are preserved.
 fn ensure_directory_tree(path: &Path, mode: u32) -> Result<()> {
-    if path.as_os_str().is_empty() {
-        bail!("directory path must not be empty");
+    #[cfg(unix)]
+    let mut created_dirs = Vec::new();
+    #[cfg(unix)]
+    {
+        let mut cursor = path;
+        while !cursor.as_os_str().is_empty() {
+            match fs::symlink_metadata(cursor) {
+                Ok(_) => break,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    created_dirs.push(cursor.to_path_buf());
+                    match cursor.parent() {
+                        Some(parent) if parent != cursor => cursor = parent,
+                        _ => break,
+                    }
+                }
+                Err(_) => break,
+            }
+        }
     }
 
-    let mut current = path.to_path_buf();
-    let mut pending = Vec::new();
-    loop {
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) => {
-                ensure_directory_metadata(&current, &metadata)?;
-                break;
+    kong_core::AppDirs::ensure_dir(path)
+        .map_err(|error| anyhow::anyhow!("failed to prepare directory '{}': {error}", path.display()))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        for dir in created_dirs {
+            let metadata = fs::symlink_metadata(&dir)
+                .with_context(|| format!("failed to inspect created directory '{}'", dir.display()))?;
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                bail!("created directory '{}' is not a real directory", dir.display());
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                pending.push(current.clone());
-                let Some(parent) = current.parent() else {
-                    break;
-                };
-                if parent.as_os_str().is_empty() || parent == current {
-                    break;
-                }
-                current = parent.to_path_buf();
-            }
-            Err(error) => {
-                return Err(error).with_context(|| {
-                    format!("failed to inspect directory '{}'", current.display())
-                });
-            }
+            let mut perms = metadata.permissions();
+            perms.set_mode(mode);
+            fs::set_permissions(&dir, perms)
+                .with_context(|| format!("failed to set mode on '{}'", dir.display()))?;
         }
     }
-    for directory in pending.into_iter().rev() {
-        match create_directory(&directory, mode) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => {
-                return Err(error).with_context(|| {
-                    format!("failed to create directory '{}'", directory.display())
-                });
-            }
-        }
-        let metadata = fs::symlink_metadata(&directory)
-            .with_context(|| format!("failed to inspect directory '{}'", directory.display()))?;
-        ensure_directory_metadata(&directory, &metadata)?;
+    #[cfg(not(unix))]
+    {
+        let _ = mode;
     }
     Ok(())
 }
@@ -404,18 +410,5 @@ fn validate_existing_directory(path: &Path) -> Result<()> {
         Err(error) => {
             Err(error).with_context(|| format!("failed to inspect directory '{}'", path.display()))
         }
-    }
-}
-
-fn create_directory(path: &Path, mode: u32) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        DirBuilder::new().mode(mode).create(path)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = mode;
-        DirBuilder::new().create(path)
     }
 }

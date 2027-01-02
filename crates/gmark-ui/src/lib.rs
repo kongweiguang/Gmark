@@ -44,4 +44,11 @@ pub use text::{
     TextInputHostAction, TextInputOptions, TextInputSlot, decorate_source_line,
     plan_line_operation, source_line_decorations, source_line_number_digits_width, text_input_host,
 };
+pub use kong_gpui_primitives::{
+    EscStack, HostPlatform, ModalBoundary, WindowCaptionButtons, WindowCloseRegistry,
+};
+pub use kong_gpui_theme::{
+    DEFAULT_MAX_THEME_FILE_BYTES, ThemeLoadError, assert_wcag_contrast, load_theme_config_bounded,
+    resolve_font_family_safe,
+};
 pub use transparency_backdrop::transparency_backdrop_canvas;

@@ -24,6 +24,9 @@ gmark-plugin-sdk = { path = "../gmark-plugin-sdk" }
 gmark-source-tools = { path = "../gmark-source-tools", default-features = false }
 gmark-ui = { path = "../gmark-ui", default-features = false }
 gpui = { workspace = true }
+kong-gpui-primitives.workspace = true
+kong-gpui-theme.workspace = true
+kong-gpui-workbench = { workspace = true, features = ["updater-ui", "command-palette", "settings-shell", "split-pane"] }
 notify-debouncer-full.workspace = true
 rayon.workspace = true
 regex.workspace = true

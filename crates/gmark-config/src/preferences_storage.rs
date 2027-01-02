@@ -11,7 +11,7 @@ use crate::{
         AttachmentDisplayMode, ImageDisplayMode, MediaDisplayPreferences,
         normalize_markdown_style_id, normalize_optional_pack_id,
     },
-    persistence::atomic_write,
+    atomic_write,
     preferences::{
         AccessibilityOverride, AppPreferences, AutoSavePreference, DEFAULT_LANGUAGE_ID,
         DocumentLoadingPreferences, ExportEnginePreference, ExportPreferences, ImagePasteBehavior,

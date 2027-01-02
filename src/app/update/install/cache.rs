@@ -179,7 +179,7 @@ fn result_matches_transaction_directory(
         .parent()
         .and_then(|path| path.file_name())
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name == result.transaction_id.hyphenated().to_string())
+        .is_some_and(|name| name == result.transaction_id())
 }
 
 #[cfg(test)]
@@ -193,13 +193,13 @@ pub(crate) fn state_from_v2_result_with_diagnostics(
     result: &gmark_updater::ApplyResultV2,
     result_path: Option<&Path>,
 ) -> UpdateState {
-    if result.status == "succeeded" {
+    if result.status() == "succeeded" {
         return UpdateState::Succeeded {
-            version: result.to_version.clone(),
-            message: result.message.clone(),
+            version: result.to_version().to_owned(),
+            message: result.message().to_owned(),
         };
     }
-    let retryable = result.recovery_action.is_some_and(|action| {
+    let retryable = result.recovery_action().is_some_and(|action| {
         matches!(
             action,
             gmark_updater::RecoveryAction::ReattemptInstall
@@ -234,9 +234,9 @@ fn format_v2_failure_with_diagnostics(
     installer_log: &Path,
 ) -> String {
     let detail = result
-        .failure_code
-        .map(|code| format!("{code:?}: {}", result.message))
-        .unwrap_or_else(|| result.message.clone());
+        .failure_code()
+        .map(|code| format!("{code:?}: {}", result.message()))
+        .unwrap_or_else(|| result.message().to_owned());
     format!(
         "{detail}; manual download: https://github.com/kongweiguang/gmark/releases; helper log: {}; installer log: {}",
         helper_log.display(),
@@ -380,5 +380,5 @@ fn read_terminal_result(transaction_dir: &Path) -> Option<gmark_updater::ApplyRe
     let result = gmark_updater::parse_apply_result_v2(&bytes).ok()?;
     result_matches_transaction_directory(&result, &path)
         .then_some(result)
-        .filter(|result| matches!(result.status.as_str(), "succeeded" | "failed"))
+        .filter(|result| matches!(result.status(), "succeeded" | "failed"))
 }

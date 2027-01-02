@@ -21,33 +21,30 @@ use gpui::{
 
 pub use render::{SplitContainerTheme, render_split_container};
 
-/// Default left-pane ratio for generic split views.
-pub const SPLIT_VIEW_DEFAULT_RATIO: f32 = 0.5;
-/// Minimum left-pane ratio for generic split views (global lower bound; the actual interval is constrained by the divider and minimum panel widths).
-pub const SPLIT_VIEW_MIN_RATIO: f32 = 0.1;
-/// Maximum left-pane ratio for generic split views (global upper bound; the actual interval is constrained by the divider and minimum panel widths).
-pub const SPLIT_VIEW_MAX_RATIO: f32 = 0.9;
-/// Pixel width of the interactive draggable divider.
-pub const SPLIT_VIEW_DIVIDER_WIDTH: f32 = 7.0;
-/// Minimum configurable width of the draggable divider (pixels).
-pub const SPLIT_VIEW_MIN_DIVIDER_WIDTH: f32 = 4.0;
-/// Maximum configurable width of the draggable divider (pixels).
-pub const SPLIT_VIEW_MAX_DIVIDER_WIDTH: f32 = 24.0;
-/// Minimum pixel width protection for the left/right panels.
-pub const SPLIT_VIEW_MIN_PANE_WIDTH: f32 = 160.0;
-/// Allowed container width drift threshold during dragging (px); exceeding it cancels the drag to prevent committing an invisible ratio.
-pub(super) const SPLIT_DRAG_WIDTH_EPSILON: f32 = 0.5;
+/// Default left-pane ratio for generic split views (shared with `kong-gpui-workbench`).
+pub const SPLIT_VIEW_DEFAULT_RATIO: f32 = kong_gpui_workbench::SPLIT_DEFAULT_RATIO;
+/// Minimum left-pane ratio for generic split views (shared with `kong-gpui-workbench`).
+pub const SPLIT_VIEW_MIN_RATIO: f32 = kong_gpui_workbench::SPLIT_MIN_RATIO;
+/// Maximum left-pane ratio for generic split views (shared with `kong-gpui-workbench`).
+pub const SPLIT_VIEW_MAX_RATIO: f32 = kong_gpui_workbench::SPLIT_MAX_RATIO;
+/// Pixel width of the interactive draggable divider (shared with `kong-gpui-workbench`).
+pub const SPLIT_VIEW_DIVIDER_WIDTH: f32 = kong_gpui_workbench::SPLIT_DIVIDER_HIT_PX;
+/// Minimum configurable width of the draggable divider (shared with `kong-gpui-workbench`).
+pub const SPLIT_VIEW_MIN_DIVIDER_WIDTH: f32 = kong_gpui_workbench::SPLIT_MIN_DIVIDER_PX;
+/// Maximum configurable width of the draggable divider (shared with `kong-gpui-workbench`).
+pub const SPLIT_VIEW_MAX_DIVIDER_WIDTH: f32 = kong_gpui_workbench::SPLIT_MAX_DIVIDER_PX;
+/// Minimum pixel width protection for the left/right panels (shared with `kong-gpui-workbench`).
+pub const SPLIT_VIEW_MIN_PANE_WIDTH: f32 = kong_gpui_workbench::SPLIT_MIN_PANE_PX;
+/// Allowed container width drift threshold during dragging (shared with `kong-gpui-workbench`).
+pub(super) const SPLIT_DRAG_WIDTH_EPSILON: f32 = kong_gpui_workbench::SPLIT_DRAG_DRIFT_EPSILON_PX;
 
 /// Persistence callback type for split ratio changes, letting the host write back to session or configuration when the user drags the divider or code adjusts the ratio.
-pub type SplitRatioCallback = Arc<dyn Fn(f32, &mut App) + Send + Sync>;
+pub type SplitRatioCallback = kong_gpui_workbench::SplitRatioCallback;
 
-/// Clamp any split ratio to `[SPLIT_VIEW_MIN_RATIO, SPLIT_VIEW_MAX_RATIO]`; non-finite values fall back to the default ratio.
+/// Clamp any split ratio via `kong_gpui_workbench::clamp_split_ratio`.
 #[must_use]
 pub fn clamp_split_ratio(ratio: f32) -> f32 {
-    if !ratio.is_finite() {
-        return SPLIT_VIEW_DEFAULT_RATIO;
-    }
-    ratio.clamp(SPLIT_VIEW_MIN_RATIO, SPLIT_VIEW_MAX_RATIO)
+    kong_gpui_workbench::clamp_split_ratio(ratio)
 }
 
 /// Clamp the draggable divider width to `[SPLIT_VIEW_MIN_DIVIDER_WIDTH, SPLIT_VIEW_MAX_DIVIDER_WIDTH]`.

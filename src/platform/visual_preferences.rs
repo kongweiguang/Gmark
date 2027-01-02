@@ -182,7 +182,9 @@ fn linux_config_dir() -> Option<std::path::PathBuf> {
             return Some(path);
         }
     }
-    directories::BaseDirs::new().map(|dirs| dirs.config_dir().to_path_buf())
+    let home = std::env::var_os("HOME")?;
+    let path = std::path::PathBuf::from(home).join(".config");
+    path.is_absolute().then_some(path)
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]

@@ -64,7 +64,17 @@ chromiumoxide = { version = "0.9.1", default-features = false, features = ["byte
 crc32fast = "1"
 cssparser = "0.37"
 csv = "1"
-directories = "6"
+# Unified gpui-kong base workspace.
+# Post-push CI target: git = "https://github.com/kongweiguang/gpui-kong.git", tag = "v0.1.0" (local v0.1.0 = 1cd2d4c).
+kong-core = { path = "../../../gpui-kong/gpui-kong/crates/kong-core", default-features = false }
+kong-i18n = { path = "../../../gpui-kong/gpui-kong/crates/kong-i18n", default-features = false }
+kong-updater = { path = "../../../gpui-kong/gpui-kong/crates/kong-updater", default-features = false }
+kong-updater-apply = { path = "../../../gpui-kong/gpui-kong/crates/kong-updater-apply", default-features = false }
+kong-desktop-platform = { path = "../../../gpui-kong/gpui-kong/crates/kong-desktop-platform", default-features = false }
+kong-ext-core = { path = "../../../gpui-kong/gpui-kong/crates/kong-ext-core", default-features = false }
+kong-gpui-theme = { path = "../../../gpui-kong/gpui-kong/crates/kong-gpui-theme", default-features = false }
+kong-gpui-primitives = { path = "../../../gpui-kong/gpui-kong/crates/kong-gpui-primitives", default-features = false }
+kong-gpui-workbench = { path = "../../../gpui-kong/gpui-kong/crates/kong-gpui-workbench", default-features = false }
 dunce = "1"
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast"] }
 encoding_rs = "0.8"
@@ -273,11 +283,14 @@ sha2.workspace = true
 futures.workspace = true
 semver.workspace = true
 toml.workspace = true
-trash = "5.2.6"
+kong-core = { workspace = true, features = ["dirs", "toml-io"] }
+kong-desktop-platform = { workspace = true, features = ["recycle"] }
+kong-updater = { workspace = true, features = ["archive", "transport-blocking"] }
+kong-updater-apply.workspace = true
+kong-gpui-workbench = { workspace = true, features = ["updater-ui"] }
 url.workspace = true
 velopack = { version = "=1.2.0", features = ["public-utils"] }
 crc32fast.workspace = true
-directories.workspace = true
 ed25519-dalek.workspace = true
 notify-debouncer-full.workspace = true
 reqwest.workspace = true
@@ -291,7 +304,7 @@ sys-locale = "0.3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 uds_windows = "=1.2.1"
-windows = { version = "=0.62.0", features = ["UI_ViewManagement", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "=0.62.2", features = ["UI_ViewManagement", "Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 base64.workspace = true

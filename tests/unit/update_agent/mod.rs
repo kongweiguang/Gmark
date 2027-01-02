@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::{AgentState, ProgressRead, parse_args, read_progress, validate_progress_path};
 
 fn progress(phase: ApplyPhaseV1, message: &str) -> ApplyProgressV1 {
-    ApplyProgressV1::new(Uuid::new_v4(), phase).with_message(message)
+    ApplyProgressV1::new(Uuid::new_v4().hyphenated().to_string(), phase, message)
 }
 
 #[test]

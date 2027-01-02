@@ -15,7 +15,7 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
-directories.workspace = true
+kong-core = { workspace = true, features = ["dirs", "toml-io"] }
 gmark-document = { path = "../gmark-document" }
 serde.workspace = true
 serde_json.workspace = true

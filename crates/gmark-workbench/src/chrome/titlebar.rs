@@ -25,6 +25,8 @@ use gmark_ui::{
 };
 use gpui::{prelude::FluentBuilder, *};
 
+pub use kong_gpui_primitives::{HostPlatform, renders_window_caption_buttons};
+
 use crate::chrome::ChromeSnapshot;
 use crate::i18n::{current_i18n, is_chinese_strings};
 

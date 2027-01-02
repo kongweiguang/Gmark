@@ -11,7 +11,6 @@ pub mod export_contract;
 mod installation_id;
 mod media_and_theme;
 mod pack_id;
-mod persistence;
 mod plugin_preferences;
 mod preferences;
 mod preferences_storage;
@@ -72,6 +71,27 @@ pub use typography::{
     MIN_EDITOR_LINE_HEIGHT_PERCENT, ResolvedFontSpec, normalize_editor_content_width,
     normalize_editor_font_family, normalize_editor_font_size, normalize_editor_line_height_percent,
 };
+/// Atomically persists configuration data through `kong-core` `ConfigStrict` (Bug #3 fix:
+/// never reopens the destination for write after rename and retries Windows sharing violations).
+pub(crate) fn atomic_write(path: &std::path::Path, contents: &[u8]) -> anyhow::Result<()> {
+    kong_core::atomic_write_with_policy(
+        path,
+        contents,
+        &kong_core::AtomicWriteOptions::config_strict(),
+    )
+    .map_err(|error| anyhow::anyhow!("{error}"))
+}
+
+/// Atomically persists sensitive state with owner-only permissions (`0600` on Unix).
+pub(crate) fn atomic_write_private(path: &std::path::Path, contents: &[u8]) -> anyhow::Result<()> {
+    kong_core::atomic_write_with_policy(
+        path,
+        contents,
+        &kong_core::AtomicWriteOptions::config_strict().with_owner_only(true),
+    )
+    .map_err(|error| anyhow::anyhow!("{error}"))
+}
+
 pub use workspace_session::{
     SessionAnchor, SessionSelection, WORKSPACE_SESSION_VERSION, WorkspaceSession,
     WorkspaceSessionAffinity, WorkspaceSessionDocumentRef, WorkspaceSessionHistoryEntry,

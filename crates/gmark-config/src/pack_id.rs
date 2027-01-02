@@ -12,7 +12,7 @@ use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::AppDirs;
-use crate::persistence::atomic_write;
+use crate::atomic_write;
 
 /// Maximum byte length of a declarative extension pack ID.
 pub const MAX_PACK_ID_BYTES: usize = 64;
