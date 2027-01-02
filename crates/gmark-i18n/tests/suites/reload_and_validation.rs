@@ -262,7 +262,10 @@ fn atomic_write_replaces_existing_file_and_cleans_stale_jsonc() {
     )
     .unwrap();
     let written = pack.write_to_directory(&dir).unwrap();
-    assert_eq!(written, dir.join("pt-BR.json"));
+    assert_eq!(
+        fs::canonicalize(&written).unwrap(),
+        fs::canonicalize(dir.join("pt-BR.json")).unwrap()
+    );
     assert!(written.is_file());
     assert!(!stale_jsonc.exists());
 
