@@ -617,14 +617,10 @@ impl FileSource {
     }
 
     /// Prioritize accessing LRU page cache to avoid repeated disk reads and SHA-256 calculations
-    /// for each viewport read. Only validate and read the page summary when it is not hit or when
-    /// the handle metadata changes. For small files with overwritten summaries, if the original
-    /// page bytes remain unchanged after renaming/pure addition of the fallback source, continued
-    /// reading is allowed. In-place rewriting (including pages with the same length and mtime) will
-    /// trigger a `SourceChanged` return due to mismatched page summaries. In non-Windows file
-    /// systems, `ctime`/`mtime` may exist due to coarse-grained time slices (e.g., ext4 ~4ms).
-    /// Therefore, when using page summaries, non-Windows systems do not simply skip content
-    /// verification based on metadata.
+    /// for large files guarded by a kernel change watch. Both Windows NTFS (~15.6ms kernel tick)
+    /// and non-Windows filesystems (e.g. ext4 ~4ms) have coarse timestamp granularity, so whenever
+    /// `has_verified_hashes` is true (small or fallback sources without a kernel change watch),
+    /// always re-verify the page digest rather than serving from LRU solely on unchanged metadata.
     fn page(
         &self,
         page_number: u64,
@@ -645,7 +641,7 @@ impl FileSource {
             }
             Err(error) => return Err(error),
         };
-        if metadata_stable && !(cfg!(not(windows)) && has_verified_hashes) {
+        if metadata_stable && !has_verified_hashes {
             let mut cache = self
                 .cache
                 .lock()
