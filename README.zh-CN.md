@@ -328,6 +328,8 @@ cargo test --workspace --all-features --locked -j 2 -- --test-threads=2
 
 本地英文拼写检查默认使用内置的零 ML 精简词典（不编入 `harper-core` / `burn` ML 栈）。如需启用 Harper 后端，可为 `gmark-plugin-markdown` 显式开启可选 feature `spellcheck-harper`（`-p gmark-plugin-markdown --features spellcheck-harper`）。
 
+原子文件 IO、国际化、Ed25519 更新验签与按分片空闲超时的断点续传下载、回收站、主题令牌及工作台 UI 原语均通过按需 feature（`default-features = false`）复用共享基础库 [`gpui-kong`](../../../gpui-kong/README.md)。
+
 可执行文件默认位于 `target/release`。命令行可接收一个或多个文件或文件夹路径，支持 `--help`、`--version` 和 `--detach`。从源码运行 PDF 阅读器时，可用 `GMARK_PDFIUM_PATH` 指定 PDFium 动态库。平台依赖和打包步骤见 [构建工作流](.github/workflows/build-release.yml)。
 
 ## 反馈与许可

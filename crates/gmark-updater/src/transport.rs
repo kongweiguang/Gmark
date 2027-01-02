@@ -20,7 +20,7 @@ use kong_updater::{
 use semver::Version;
 
 pub use crate::{DownloadControl, SystemTrust};
-pub use download::{download_release, verify_file};
+pub use download::{download_release, download_release_with_transport_config, verify_file};
 
 /// Primary GitHub release manifest endpoint for v2 Velopack updates.
 pub const GITHUB_UPDATE_V2_MANIFEST_URL: &str =

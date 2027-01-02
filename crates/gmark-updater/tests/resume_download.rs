@@ -11,10 +11,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
+use std::time::{Duration, Instant};
+
 use gmark_updater::transport::{
     ArtifactFormat, DownloadControl, SystemTrust, UpdateRelease, download_release,
+    download_release_with_transport_config,
 };
-use gmark_updater::{StagingPaths, read_partial_metadata};
+use gmark_updater::{StagingPaths, TransportConfig, read_partial_metadata};
 use sha2::{Digest, Sha256};
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -132,4 +135,144 @@ fn http_200_resume_truncates_stale_prefix_and_persists_partial_metadata_on_pause
         !paths.partial_metadata_path().exists(),
         "partial.json must be cleaned up after verified commit"
     );
+}
+
+#[test]
+fn active_multichunk_download_exceeding_idle_timeout_completes_and_verifies_sha256() {
+    let chunk = b"gmark-active-chunk-0123456789abcdef";
+    let chunk_count = 6usize;
+    let payload: Vec<u8> = chunk.repeat(chunk_count);
+    let idle_timeout = Duration::from_millis(220);
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().expect("local addr");
+    let server_chunk = *chunk;
+    let total_bytes = payload.len();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept active transfer");
+        let mut req_buf = [0u8; 1024];
+        let _ = stream.read(&mut req_buf);
+        let headers = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {total_bytes}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(headers.as_bytes()).expect("write header");
+        stream.flush().expect("flush header");
+        for idx in 0..chunk_count {
+            if idx > 0 {
+                // Keep each gap under idle_timeout while pushing total wall time past 2x idle_timeout.
+                thread::sleep(Duration::from_millis(100));
+            }
+            stream.write_all(&server_chunk).expect("write chunk");
+            stream.flush().expect("flush chunk");
+        }
+    });
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let url = format!("http://{addr}/gmark-active.exe");
+    let release = fixture_release(url, &payload);
+    let config = TransportConfig::new("gmark-test/1.0")
+        .connect_timeout(Duration::from_secs(2))
+        .request_timeout(Duration::from_secs(10))
+        .idle_timeout(idle_timeout);
+
+    let start = Instant::now();
+    let committed = download_release_with_transport_config(
+        &release,
+        temp.path(),
+        &DownloadControl::default(),
+        &config,
+        |_| {},
+    )
+    .expect("active multi-chunk download exceeding idle_timeout must succeed");
+    let elapsed = start.elapsed();
+
+    server.join().expect("server thread");
+    assert!(
+        elapsed >= idle_timeout * 2,
+        "expected total wall time ({elapsed:?}) >= 2x idle_timeout ({:?})",
+        idle_timeout * 2
+    );
+    assert_eq!(fs::read(&committed).expect("read artifact"), payload);
+}
+
+#[test]
+fn stalled_chunk_returns_retryable_error_and_retry_completes_sha256() {
+    let payload: Vec<u8> = (0..1024).map(|i| (i % 241) as u8).collect();
+    let first_chunk_len = 256usize;
+    let idle_timeout = Duration::from_millis(200);
+    let done = Arc::new(AtomicBool::new(false));
+    let server_done = Arc::clone(&done);
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().expect("local addr");
+    let server_payload = payload.clone();
+    let server = thread::spawn(move || {
+        // Attempt 1: deliver first chunk then stall past idle_timeout.
+        let (mut stream1, _) = listener.accept().expect("accept stalled req");
+        let mut req1 = [0u8; 1024];
+        let _ = stream1.read(&mut req1);
+        let headers1 = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            server_payload.len()
+        );
+        let _ = stream1.write_all(headers1.as_bytes());
+        let _ = stream1.write_all(&server_payload[..first_chunk_len]);
+        let _ = stream1.flush();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !server_done.load(Ordering::Acquire) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        drop(stream1);
+
+        // Attempt 2: serve complete payload cleanly (200 or 206).
+        let (mut stream2, _) = listener.accept().expect("accept retry req");
+        let mut req2 = [0u8; 2048];
+        let n = stream2.read(&mut req2).expect("read retry req");
+        let req2_text = String::from_utf8_lossy(&req2[..n]).to_ascii_lowercase();
+        let headers2 = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            server_payload.len()
+        );
+        stream2
+            .write_all(headers2.as_bytes())
+            .expect("write retry header");
+        stream2
+            .write_all(&server_payload)
+            .expect("write retry payload");
+        stream2.flush().expect("flush retry");
+        req2_text
+    });
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let url = format!("http://{addr}/gmark-stalled.exe");
+    let release = fixture_release(url, &payload);
+    let config = TransportConfig::new("gmark-test/1.0")
+        .connect_timeout(Duration::from_secs(2))
+        .request_timeout(Duration::from_secs(10))
+        .idle_timeout(idle_timeout);
+
+    let err = download_release_with_transport_config(
+        &release,
+        temp.path(),
+        &DownloadControl::default(),
+        &config,
+        |_| {},
+    )
+    .expect_err("stalled chunk must abort with timeout");
+    assert!(
+        err.retryable(),
+        "stalled chunk error must be retryable, got: {err:?}"
+    );
+    done.store(true, Ordering::Release);
+
+    let committed = download_release_with_transport_config(
+        &release,
+        temp.path(),
+        &DownloadControl::default(),
+        &config,
+        |_| {},
+    )
+    .expect("retry after stalled chunk must complete and verify SHA-256");
+    let _req2 = server.join().expect("server thread");
+    assert_eq!(fs::read(&committed).expect("read artifact"), payload);
 }

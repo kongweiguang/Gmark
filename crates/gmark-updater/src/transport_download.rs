@@ -21,6 +21,7 @@ use super::{
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const ARTIFACT_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Evaluates GMark's Velopack-only v2 manifest payload after Ed25519 envelope verification.
 ///
@@ -136,12 +137,30 @@ fn parse_rollout_percent(value: &serde_json::Value) -> Result<u8, UpdateV2Error>
 
 /// Downloads or resumes a verified v2 release artifact via `kong_updater::BlockingUpdateTransport`.
 ///
+/// Explicitly aligns `request_timeout` (manifest/control) and per-chunk `idle_timeout`
+/// (matching `BlockingUpdateTransport`'s `IdleTimeoutReader`) so active multi-chunk transfers
+/// longer than `idle_timeout` complete without hitting a wall-clock cap.
 /// Preserves valid partial bytes on disk and forwards `Range`/`If-Range` validators derived from
 /// `kong_updater::read_partial_metadata` and `resume_request`.
 pub fn download_release(
     release: &UpdateRelease,
     updates_root: &Path,
     control: &DownloadControl,
+    on_event: impl FnMut(DownloadEvent),
+) -> Result<PathBuf, DownloadError> {
+    let config = TransportConfig::new(UPDATE_USER_AGENT)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .request_timeout(ARTIFACT_TIMEOUT)
+        .idle_timeout(ARTIFACT_IDLE_TIMEOUT);
+    download_release_with_transport_config(release, updates_root, control, &config, on_event)
+}
+
+/// Downloads or resumes a verified v2 release artifact using an explicit [`TransportConfig`].
+pub fn download_release_with_transport_config(
+    release: &UpdateRelease,
+    updates_root: &Path,
+    control: &DownloadControl,
+    config: &TransportConfig,
     mut on_event: impl FnMut(DownloadEvent),
 ) -> Result<PathBuf, DownloadError> {
     let paths = crate::StagingPaths::for_version(updates_root, &release.version)
@@ -172,16 +191,15 @@ pub fn download_release(
 
     let partial_metadata = read_partial_metadata(paths.partial_metadata_path()).unwrap_or_default();
     let resume = resume_request(offset, total, &partial_metadata).map_err(map_download_error)?;
-    let transport = BlockingUpdateTransport::new(
-        &TransportConfig::new(UPDATE_USER_AGENT)
-            .connect_timeout(CONNECT_TIMEOUT)
-            .request_timeout(ARTIFACT_TIMEOUT),
-    )
-    .map_err(map_download_error)?;
+    // Only seek to the partial offset when a validated Range request will actually be sent;
+    // without validators (e.g., after an unpaused timeout error), restart from byte 0 so a
+    // full HTTP 200 response never appends after stale partial bytes.
+    let start_offset = resume.as_ref().map_or(0, |req| req.offset());
+    let transport = BlockingUpdateTransport::new(config).map_err(map_download_error)?;
 
-    let mut part_file = open_partial_file(paths.part_path(), offset)?;
+    let mut part_file = open_partial_file(paths.part_path(), start_offset)?;
     on_event(DownloadEvent::Started {
-        downloaded: offset,
+        downloaded: start_offset,
         total,
     });
     let report = transport
