@@ -2,7 +2,7 @@
 
 [package]
 name = "gmark"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 rust-version = "1.100"
 authors = ["kongweiguang"]
@@ -64,16 +64,15 @@ chromiumoxide = { version = "0.9.1", default-features = false, features = ["byte
 crc32fast = "1"
 cssparser = "0.37"
 csv = "1"
-# Unified gpui-kong base workspace.
-# Post-push CI target: git = "https://github.com/kongweiguang/gpui-kong.git", tag = "v0.1.0" (local v0.1.0 = 1cd2d4c).
-kong-core = { path = "../../../gpui-kong/gpui-kong/crates/kong-core", default-features = false }
-kong-i18n = { path = "../../../gpui-kong/gpui-kong/crates/kong-i18n", default-features = false }
-kong-updater = { path = "../../../gpui-kong/gpui-kong/crates/kong-updater", default-features = false }
-kong-updater-apply = { path = "../../../gpui-kong/gpui-kong/crates/kong-updater-apply", default-features = false }
-kong-desktop-platform = { path = "../../../gpui-kong/gpui-kong/crates/kong-desktop-platform", default-features = false }
-kong-gpui-theme = { path = "../../../gpui-kong/gpui-kong/crates/kong-gpui-theme", default-features = false }
-kong-gpui-primitives = { path = "../../../gpui-kong/gpui-kong/crates/kong-gpui-primitives", default-features = false }
-kong-gpui-workbench = { path = "../../../gpui-kong/gpui-kong/crates/kong-gpui-workbench", default-features = false }
+# Unified gpui-kong base workspace pinned to release tag v0.1.2.
+kong-core = { git = "https://github.com/kongweiguang/gpui-kong.git", tag = "v0.1.2", default-features = false }
+kong-i18n = { git = "https://github.com/kongweiguang/gpui-kong.git", tag = "v0.1.2", default-features = false }
+kong-updater = { git = "https://github.com/kongweiguang/gpui-kong.git", tag = "v0.1.2", default-features = false }
+kong-updater-apply = { git = "https://github.com/kongweiguang/gpui-kong.git", tag = "v0.1.2", default-features = false }
+kong-desktop-platform = { git = "https://github.com/kongweiguang/gpui-kong.git", tag = "v0.1.2", default-features = false }
+kong-gpui-theme = { git = "https://github.com/kongweiguang/gpui-kong.git", tag = "v0.1.2", default-features = false }
+kong-gpui-primitives = { git = "https://github.com/kongweiguang/gpui-kong.git", tag = "v0.1.2", default-features = false }
+kong-gpui-workbench = { git = "https://github.com/kongweiguang/gpui-kong.git", tag = "v0.1.2", default-features = false }
 dunce = "1"
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast"] }
 encoding_rs = "0.8"

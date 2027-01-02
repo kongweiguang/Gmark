@@ -4410,7 +4410,7 @@ dependencies = [
 
 [[package]]
 name = "gmark"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "accesskit 0.24.1",
  "anyhow",
@@ -7238,6 +7238,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 [[package]]
 name = "kong-core"
 version = "0.1.0"
+source = "git+https://github.com/kongweiguang/gpui-kong.git?tag=v0.1.2#4e3f106bbbc4758fc74a75e45a9c8b3c56187a24"
 dependencies = [
  "dirs 7.0.0",
  "serde",
@@ -7249,6 +7250,7 @@ dependencies = [
 [[package]]
 name = "kong-desktop-platform"
 version = "0.1.0"
+source = "git+https://github.com/kongweiguang/gpui-kong.git?tag=v0.1.2#4e3f106bbbc4758fc74a75e45a9c8b3c56187a24"
 dependencies = [
  "kong-core",
  "libc",
@@ -7261,6 +7263,7 @@ dependencies = [
 [[package]]
 name = "kong-ext-core"
 version = "0.1.0"
+source = "git+https://github.com/kongweiguang/gpui-kong.git?tag=v0.1.2#4e3f106bbbc4758fc74a75e45a9c8b3c56187a24"
 dependencies = [
  "kong-core",
  "serde",
@@ -7271,6 +7274,7 @@ dependencies = [
 [[package]]
 name = "kong-gpui-primitives"
 version = "0.1.0"
+source = "git+https://github.com/kongweiguang/gpui-kong.git?tag=v0.1.2#4e3f106bbbc4758fc74a75e45a9c8b3c56187a24"
 dependencies = [
  "gpui-kit",
  "kong-core",
@@ -7281,6 +7285,7 @@ dependencies = [
 [[package]]
 name = "kong-gpui-theme"
 version = "0.1.0"
+source = "git+https://github.com/kongweiguang/gpui-kong.git?tag=v0.1.2#4e3f106bbbc4758fc74a75e45a9c8b3c56187a24"
 dependencies = [
  "gpui-kit",
  "kong-core",
@@ -7292,6 +7297,7 @@ dependencies = [
 [[package]]
 name = "kong-gpui-workbench"
 version = "0.1.0"
+source = "git+https://github.com/kongweiguang/gpui-kong.git?tag=v0.1.2#4e3f106bbbc4758fc74a75e45a9c8b3c56187a24"
 dependencies = [
  "gpui-kit",
  "kong-core",
@@ -7309,6 +7315,7 @@ dependencies = [
 [[package]]
 name = "kong-i18n"
 version = "0.1.0"
+source = "git+https://github.com/kongweiguang/gpui-kong.git?tag=v0.1.2#4e3f106bbbc4758fc74a75e45a9c8b3c56187a24"
 dependencies = [
  "kong-core",
  "serde",
@@ -7319,6 +7326,7 @@ dependencies = [
 [[package]]
 name = "kong-updater"
 version = "0.1.0"
+source = "git+https://github.com/kongweiguang/gpui-kong.git?tag=v0.1.2#4e3f106bbbc4758fc74a75e45a9c8b3c56187a24"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -7339,6 +7347,7 @@ dependencies = [
 [[package]]
 name = "kong-updater-apply"
 version = "0.1.0"
+source = "git+https://github.com/kongweiguang/gpui-kong.git?tag=v0.1.2#4e3f106bbbc4758fc74a75e45a9c8b3c56187a24"
 dependencies = [
  "kong-core",
  "kong-desktop-platform",
