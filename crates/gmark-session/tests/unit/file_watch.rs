@@ -110,6 +110,23 @@ fn multiplex_hub_refcounts_directories_and_unwatches_on_last_drop() {
     assert!(rx_a2.try_recv().is_err());
     assert!(rx_b1.try_recv().is_err());
 
+    // Canonicalized parent path must match the same bucket even when the leaf file does not exist.
+    let canonical_a1 = dir_a
+        .path()
+        .canonicalize()
+        .unwrap_or_else(|_| dir_a.path().to_path_buf())
+        .join("a1.md");
+    {
+        let mut table = hub.subscribers.lock().expect("lock subscribers");
+        let events = vec![DebouncedEvent::new(
+            Event::new(EventKind::Any).add_path(canonical_a1),
+            Instant::now(),
+        )];
+        dispatch_debounced_events(&mut table, &events);
+    }
+    assert_eq!(rx_a1.try_recv().ok(), Some(FileWatchSignal::Changed));
+    assert!(rx_a1.try_recv().is_err());
+
     // Simulate a watcher error containing multi-byte UTF-8 characters.
     {
         let mut table = hub.subscribers.lock().expect("lock subscribers");

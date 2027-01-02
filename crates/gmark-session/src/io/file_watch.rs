@@ -71,8 +71,7 @@ impl WatchHub {
         self: &Arc<Self>,
         path: PathBuf,
     ) -> anyhow::Result<(FileWatchGuard, UnboundedReceiver<FileWatchSignal>)> {
-        let raw_dir = parent_dir(&path);
-        let watch_path = raw_dir.canonicalize().unwrap_or(raw_dir);
+        let watch_path = canonical_parent_dir(&path);
         let dir_key = watch_path_key(&watch_path);
         let (sender, receiver) = unbounded();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -247,7 +246,7 @@ fn dispatch_debounced_events(table: &mut SubscriberTable, events: &[DebouncedEve
     let mut touched_dirs = HashSet::new();
     for event in events {
         for event_path in &event.event.paths {
-            let parent_key = watch_path_key(&parent_dir(event_path));
+            let parent_key = watch_path_key(&canonical_parent_dir(event_path));
             let Some(entries) = table.by_dir.get_mut(&parent_key) else {
                 continue;
             };
@@ -285,7 +284,10 @@ fn dispatch_debounced_errors(
         }
         for path in &error.paths {
             target_dirs.insert(watch_path_key(path));
-            target_dirs.insert(watch_path_key(&parent_dir(path)));
+            if let Ok(canonical) = path.canonicalize() {
+                target_dirs.insert(watch_path_key(&canonical));
+            }
+            target_dirs.insert(watch_path_key(&canonical_parent_dir(path)));
         }
     }
 
@@ -329,6 +331,23 @@ fn parent_dir(path: &Path) -> PathBuf {
         .to_path_buf()
 }
 
+/// Canonicalizes `path`'s parent directory when it exists on disk so symlinked roots
+/// (e.g. macOS `/var` -> `/private/var`) and Windows 8.3 short names (`RUNNER~1`) map
+/// to the same `WatchHub` directory bucket across subscribe and event dispatch.
+fn canonical_parent_dir(path: &Path) -> PathBuf {
+    let raw_dir = parent_dir(path);
+    raw_dir.canonicalize().unwrap_or(raw_dir)
+}
+
+/// Resolves `path` through its canonical parent directory while keeping the leaf file name,
+/// so path matching stays accurate even when the target file does not exist yet or was deleted.
+fn resolve_watch_parent(path: &Path) -> PathBuf {
+    match path.file_name() {
+        Some(file_name) => canonical_parent_dir(path).join(file_name),
+        None => canonical_parent_dir(path),
+    }
+}
+
 /// Truncates a string to at most `max_bytes` bytes on a valid UTF-8 character
 /// boundary so multi-byte filenames never panic error reporting.
 fn truncate_utf8(value: &str, max_bytes: usize) -> String {
@@ -344,6 +363,11 @@ pub fn same_watch_path(expected: &Path, event_path: &Path) -> bool {
         return true;
     }
     if watch_path_key(expected) == watch_path_key(event_path) {
+        return true;
+    }
+    if watch_path_key(&resolve_watch_parent(expected))
+        == watch_path_key(&resolve_watch_parent(event_path))
+    {
         return true;
     }
     matches!(
